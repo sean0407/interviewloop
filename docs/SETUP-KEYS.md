@@ -30,7 +30,7 @@ cp .env.example .env.local
 
 `check:services` 與 `npm run dev` 只用 `.env.local` 裡的 Claude 金鑰，不會用到終端機環境裡同名的變數，也不會送到 `ANTHROPIC_BASE_URL` 指定的閘道。
 
-實測花費記在本機的 `.local/test-spend.json`：連線測試和 `npm run dev` 裡的真實服務呼叫都會先預扣再送出。單一服務累計到 NT$450 就不再送出請求，先問過 專案負責人（授權上限 NT$500）。金額是估算，各服務後台的上限仍要設。正式環境不用這份帳本，改由管理頁的每月上限把關。
+實測花費記在本機的 `.local/test-spend.json`：連線測試和 `npm run dev` 裡的真實服務呼叫都會先預扣再送出。單一服務累計到 NT$450 就不再送出請求，先問過專案負責人（授權上限 NT$500）。金額是估算，各服務後台的上限仍要設。正式環境不用這份帳本，改由管理頁的每月上限把關。
 
 切換成真實服務的開關也在 `.env.local`：
 
