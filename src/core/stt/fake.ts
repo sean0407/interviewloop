@@ -23,6 +23,8 @@ class FakeStream implements SttStream {
   private lastVoice = 0;
   private idx = 0;
   private closed = false;
+  private finish!: () => void;
+  readonly drained = new Promise<void>((r) => (this.finish = r));
 
   constructor(
     private lines: string[],
@@ -57,13 +59,21 @@ class FakeStream implements SttStream {
   close() {
     if (this.closed) return;
     this.closed = true;
-    this.h.onClose?.();
+    // 和真實服務一樣：說到一半就結束時，最後一句晚一點才回來
+    setTimeout(() => {
+      if (this.speechStart != null && this.lastVoice - this.speechStart >= MIN_SPEECH_MS)
+        this.h.onFinal({ text: this.lines[this.idx % this.lines.length], startMs: this.speechStart, endMs: this.lastVoice });
+      this.h.onClose?.();
+      this.finish();
+    }, 50);
   }
 }
 
 export class FakeStt implements SttProvider {
   readonly name = "fake";
-  readonly ratesKey = "fake";
+  ratesKey() {
+    return "fake";
+  }
   open(opts: { language: SttLanguage; channel: "other" | "self"; handlers: SttHandlers }): SttStream {
     return new FakeStream(DEMO[opts.channel][opts.language], opts.handlers);
   }

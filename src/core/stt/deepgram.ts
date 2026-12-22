@@ -1,9 +1,16 @@
-// Deepgram 串流語音辨識轉接器（Nova-3）。第一個 goal 沒有金鑰，從未實際連線過。
+// Deepgram 串流語音辨識轉接器（Nova-3）。只用本機假伺服器測過，還沒連過真實服務。
 // 依官方文件：wss://api.deepgram.com/v1/listen，標頭 Authorization: Token <金鑰>；
-// 台灣中文用 language=zh-TW（輸出繁體）；language=multi 可辨識中英夾雜，但中文輸出為簡體，需另外轉換。
+// 中文場次用 language=multi（中英夾雜，中文輸出為簡體，這裡轉成繁體）；也可設 DEEPGRAM_LANGUAGE_ZH=zh-TW 改用單一語言。
+// 中英夾雜時官方建議 endpointing=100，停頓很短就會定稿，所以定稿後再等一下，對方接著說就併成同一句。
+// mip_opt_out=true：不同意把面試內容用於訓練模型。
 // 連線 10 秒沒有音訊會被關閉，所以沒有音訊時每 4 秒送 KeepAlive；結束時送 CloseStream。
 import WebSocket from "ws";
-import { SAMPLE_RATE, type SttHandlers, type SttLanguage, type SttProvider, type SttStream } from "./types";
+import { toTraditional } from "./traditional";
+import { cleanKeywords, safeMessage, SAMPLE_RATE, type SttHandlers, type SttLanguage, type SttProvider, type SttStream } from "./types";
+
+const zhLanguage = () => process.env.DEEPGRAM_LANGUAGE_ZH || "multi";
+const enLanguage = () => process.env.DEEPGRAM_LANGUAGE_EN || "en";
+const MERGE_MS = 300;
 
 class DeepgramStream implements SttStream {
   private ws: WebSocket;
@@ -15,9 +22,14 @@ class DeepgramStream implements SttStream {
   private lastSend = Date.now();
   private keepAlive: NodeJS.Timeout;
   private closed = false;
+  private failed = false;
+  private emitTimer: NodeJS.Timeout | null = null;
+  private closeTimer: NodeJS.Timeout | null = null;
+  private mergeMs: number;
+  readonly drained: Promise<void>;
 
-  constructor(apiKey: string, language: SttLanguage, private h: SttHandlers, url: string) {
-    const lang = language === "zh" ? process.env.DEEPGRAM_LANGUAGE_ZH || "zh-TW" : process.env.DEEPGRAM_LANGUAGE_EN || "en";
+  constructor(private apiKey: string, language: SttLanguage, private h: SttHandlers, url: string, keywords: string[]) {
+    const lang = language === "zh" ? zhLanguage() : enLanguage();
     const params = new URLSearchParams({
       model: process.env.DEEPGRAM_MODEL || "nova-3",
       language: lang,
@@ -27,20 +39,25 @@ class DeepgramStream implements SttStream {
       interim_results: "true",
       punctuate: "true",
       smart_format: "true",
-      endpointing: "300",
+      endpointing: lang === "multi" ? "100" : "300",
+      mip_opt_out: "true",
       utterance_end_ms: "1000",
       vad_events: "true",
     });
-    this.ws = new WebSocket(`${url}?${params}`, { headers: { Authorization: `Token ${apiKey}` } });
+    for (const k of keywords) params.append("keyterm", k);
+    this.mergeMs = lang === "multi" ? MERGE_MS : 0;
+    this.ws = new WebSocket(`${url}?${params}`, { headers: { Authorization: `Token ${apiKey}` }, handshakeTimeout: 10_000 });
+    this.drained = new Promise((resolve) => this.ws.once("close", () => queueMicrotask(resolve)));
     this.ws.on("open", () => {
-      for (const b of this.queue) this.ws.send(b);
-      this.queue = [];
+      for (const b of this.queue.splice(0)) this.sendAudio(b);
     });
     this.ws.on("message", (raw) => this.onMessage(raw.toString()));
-    this.ws.on("error", (e) => this.h.onError(e instanceof Error ? e : new Error(String(e))));
+    this.ws.on("error", (e) => this.fail(e.message));
     this.ws.on("close", (code, reason) => {
       clearInterval(this.keepAlive);
-      if (!this.closed) this.h.onError(new Error(`Deepgram 連線中斷（${code} ${reason.toString()}）`));
+      if (this.closeTimer) clearTimeout(this.closeTimer);
+      if (this.parts.length) this.emit();
+      this.fail(`連線中斷（${code} ${reason.toString()}）`);
       this.h.onClose?.();
     });
     this.keepAlive = setInterval(() => {
@@ -52,8 +69,20 @@ class DeepgramStream implements SttStream {
     return this.samples / SAMPLE_RATE;
   }
 
+  private fail(message: string) {
+    if (this.closed || this.failed) return;
+    this.failed = true;
+    this.h.onError(new Error(`Deepgram：${safeMessage(message, this.apiKey)}`));
+  }
+
+  private text(extra: string[] = []) {
+    return toTraditional([...this.parts, ...extra].join(" ").replace(/\s+([，。？！,.?!])/g, "$1").trim());
+  }
+
   private emit() {
-    const text = this.parts.join(" ").replace(/\s+([，。？！,.?!])/g, "$1").trim();
+    if (this.emitTimer) clearTimeout(this.emitTimer);
+    this.emitTimer = null;
+    const text = this.text();
     if (text) this.h.onFinal({ text, startMs: this.utterStart ?? 0, endMs: this.utterEnd });
     this.parts = [];
     this.utterStart = null;
@@ -68,8 +97,12 @@ class DeepgramStream implements SttStream {
     }
     if (m.type === "Results") {
       const t = m.channel?.alternatives?.[0]?.transcript ?? "";
+      if (t && this.emitTimer) {
+        clearTimeout(this.emitTimer); // 停頓後又接著說：併成同一句
+        this.emitTimer = null;
+      }
       if (!m.is_final) {
-        if (t) this.h.onPartial?.([...this.parts, t].join(" "));
+        if (t) this.h.onPartial?.(this.text([t]));
         return;
       }
       if (t) {
@@ -77,17 +110,24 @@ class DeepgramStream implements SttStream {
         this.utterEnd = ((m.start ?? 0) + (m.duration ?? 0)) * 1000;
         this.parts.push(t);
       }
-      if (m.speech_final) this.emit();
+      if (m.speech_final && this.parts.length) {
+        if (this.mergeMs) this.emitTimer ??= setTimeout(() => this.emit(), this.mergeMs);
+        else this.emit();
+      }
     } else if (m.type === "UtteranceEnd") {
       if (this.parts.length) this.emit();
     }
   }
 
-  write(pcm16: Buffer) {
-    if (this.closed) return;
+  private sendAudio(pcm16: Buffer) {
+    this.ws.send(pcm16);
     this.samples += Math.floor(pcm16.length / 2);
     this.lastSend = Date.now();
-    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(pcm16);
+  }
+
+  write(pcm16: Buffer) {
+    if (this.closed) return;
+    if (this.ws.readyState === WebSocket.OPEN) this.sendAudio(pcm16);
     else if (this.ws.readyState === WebSocket.CONNECTING) this.queue.push(pcm16);
   }
 
@@ -95,22 +135,23 @@ class DeepgramStream implements SttStream {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.keepAlive);
-    if (this.parts.length) this.emit();
+    // CloseStream 之後服務會送回剩下的結果再關閉連線；連線關閉時一併輸出
     if (this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "CloseStream" }));
-      setTimeout(() => this.ws.close(), 1500);
+      this.closeTimer = setTimeout(() => this.ws.terminate(), 3000);
     } else this.ws.terminate();
   }
 }
 
 export class DeepgramStt implements SttProvider {
   readonly name = "deepgram";
-  readonly ratesKey: string;
   constructor(private apiKey = process.env.DEEPGRAM_API_KEY, private url = "wss://api.deepgram.com/v1/listen") {
     if (!apiKey) throw new Error("DEEPGRAM_API_KEY 未設定");
-    this.ratesKey = (process.env.DEEPGRAM_LANGUAGE_ZH || "").startsWith("multi") ? "deepgram-multi" : "deepgram";
   }
-  open(opts: { language: SttLanguage; channel: "other" | "self"; handlers: SttHandlers }): SttStream {
-    return new DeepgramStream(this.apiKey!, opts.language, opts.handlers, this.url);
+  ratesKey(language: SttLanguage) {
+    return (language === "zh" ? zhLanguage() : enLanguage()) === "multi" ? "deepgram-multi" : "deepgram";
+  }
+  open(opts: { language: SttLanguage; channel: "other" | "self"; handlers: SttHandlers; keywords?: string[] }): SttStream {
+    return new DeepgramStream(this.apiKey!, opts.language, opts.handlers, this.url, cleanKeywords(opts.keywords));
   }
 }

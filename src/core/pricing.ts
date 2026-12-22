@@ -2,7 +2,7 @@
 // - Claude：依模型的每百萬輸入／輸出 token 計價，快取寫入與讀取另計
 // - 語音辨識：依送出的音訊秒數計價（每條聲音各自計算）
 // - 語音合成：依計費字元數計價（Azure 的漢字每字算 2 個字元）
-// 單價於 2026-12-22 查自各服務官網；實際扣款以各服務後台的帳單為準。
+// 單價於 2026-12-23 查自各服務官網；實際扣款以各服務後台的帳單為準。
 
 /** 估算用的匯率；網站的花費上限用資料庫 app_settings.usd_to_twd（預設相同） */
 export const USD_TO_TWD = 32;
@@ -32,7 +32,7 @@ export function billedModel(model: string, promptTokens: number): string {
 export const STT_RATES: Record<string, { perMinute: number; regularPerMinute?: number; note: string }> = {
   deepgram: { perMinute: 0.0048, regularPerMinute: 0.0077, note: "Nova-3 串流單一語言（含 zh-TW），官網標示為促銷價" },
   "deepgram-multi": { perMinute: 0.0058, regularPerMinute: 0.0092, note: "Nova-3 串流多語言（不含 zh-TW），官網標示為促銷價" },
-  speechmatics: { perMinute: 0.0133, note: "即時轉錄 Enhanced，約 US$0.80／小時；官網的 US$0.54 要同意資料用於訓練才有，本服務不同意" },
+  openai: { perMinute: 0.017, note: "gpt-live-transcribe 即時轉錄" },
   fake: { perMinute: 0, note: "假實作" },
 };
 

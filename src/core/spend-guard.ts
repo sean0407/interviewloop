@@ -82,11 +82,11 @@ const STT_BLOCK_SEC = 300;
 
 /** 語音辨識是長時間串流：每 5 分鐘預扣一段，扣不到就停止送出並回報錯誤 */
 export function guardStt(stt: SttProvider, ledger: SpendLedger): SttProvider {
-  const cost = (seconds: number) => usageUsd({ stt: [{ provider: stt.ratesKey, seconds }] });
   return {
     name: stt.name,
-    ratesKey: stt.ratesKey,
+    ratesKey: (language) => stt.ratesKey(language),
     open(opts) {
+      const cost = (seconds: number) => usageUsd({ stt: [{ provider: stt.ratesKey(opts.language), seconds }] });
       const blocks: string[] = [];
       let stopped = false;
       const reserve = () => {
@@ -103,6 +103,9 @@ export function guardStt(stt: SttProvider, ledger: SpendLedger): SttProvider {
       const inner: SttStream | null = reserve() ? stt.open(opts) : null;
       let settled = false;
       return {
+        get drained() {
+          return inner?.drained;
+        },
         get audioSeconds() {
           return inner?.audioSeconds ?? 0;
         },
@@ -115,8 +118,12 @@ export function guardStt(stt: SttProvider, ledger: SpendLedger): SttProvider {
           inner?.close();
           if (settled || !inner) return;
           settled = true;
-          const total = inner.audioSeconds;
-          blocks.forEach((id, i) => settle(ledger, id, cost(Math.min(STT_BLOCK_SEC, Math.max(0, total - i * STT_BLOCK_SEC)))));
+          const done = () => {
+            const total = inner.audioSeconds;
+            blocks.forEach((id, i) => settle(ledger, id, cost(Math.min(STT_BLOCK_SEC, Math.max(0, total - i * STT_BLOCK_SEC)))));
+          };
+          if (inner.drained) void inner.drained.then(done);
+          else done();
         },
       };
     },

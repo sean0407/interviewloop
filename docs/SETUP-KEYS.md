@@ -18,6 +18,8 @@ cp .env.example .env.local
 
 用文字編輯器打開 `.env.local`，把下面各步驟拿到的值貼在對應的變數後面，例如 `ANTHROPIC_API_KEY=sk-ant-...`（等號兩邊不要空格、不要加引號）。存檔後重新啟動 `npm run dev` 才會生效。
 
+也可以把金鑰放在專案外的檔案，供多個專案共用：在 `.env.local` 只寫 `KEYS_FILE=~/路徑/keys.env`，程式會從那個檔案讀服務金鑰（`.env.local` 裡有填的優先）。
+
 之後部署到正式環境時，同樣的變數改填在部署平台（Vercel 等）的環境變數設定頁，不放在任何檔案裡。
 
 填好後用這三個指令確認（都不會印出金鑰內容）：
@@ -28,7 +30,7 @@ cp .env.example .env.local
 | `npm run cost:plan` | 列出整輪實測的預估費用，以及目前已用多少 |
 | `npm run check:services` | 每個服務送最小的真實請求（Claude 兩個模型各一次），確認能用。**會花錢**，一輪約 NT$1–2。只測一個時加服務名稱，例如 `npm run check:services -- claude` |
 
-`check:services` 與 `npm run dev` 只用 `.env.local` 裡的 Claude 金鑰，不會用到終端機環境裡同名的變數，也不會送到 `ANTHROPIC_BASE_URL` 指定的閘道。
+`check:services` 與 `npm run dev` 只用 `.env.local`（或 `KEYS_FILE`）裡的服務金鑰，不會用到終端機環境裡同名的變數，也不會送到 `ANTHROPIC_BASE_URL` 指定的閘道。
 
 實測花費記在本機的 `.local/test-spend.json`：連線測試和 `npm run dev` 裡的真實服務呼叫都會先預扣再送出。單一服務累計到 NT$450 就不再送出請求，先問過專案負責人（授權上限 NT$500）。金額是估算，各服務後台的上限仍要設。正式環境不用這份帳本，改由管理頁的每月上限把關。
 
@@ -38,7 +40,7 @@ cp .env.example .env.local
 |---|---|---|
 | `AI_PROVIDER` | `fake` | `claude` |
 | `VISION_PROVIDER`（截圖讀題） | `fake` | `claude` |
-| `STT_PROVIDER`（語音辨識） | `fake` | `deepgram` 或 `speechmatics` |
+| `STT_PROVIDER`（語音辨識） | `fake` | `openai` 或 `deepgram` |
 | `TTS_PROVIDER`（語音合成） | `fake` | `azure` |
 
 可以一項一項換，例如先只換 `AI_PROVIDER=claude`，其他維持 `fake`。正式環境（`NODE_ENV=production`）這四個變數一定要明確填寫，沒填會直接報錯，不會默默改用假資料。
@@ -62,35 +64,30 @@ cp .env.example .env.local
 
 ---
 
-## 2. 語音辨識 — 兩家都申請，第二個 goal 實測後選一家
+## 2. 語音辨識 — OpenAI 與 Deepgram，管理頁可切換
 
-兩家都已確認（官方文件）支援台灣使用的繁體中文、英文，且有即時串流：
+兩家的金鑰都填好後，到管理頁的「語音辨識」切換，新開始的面試就會改用選到的那一家。`STT_PROVIDER` 是還沒在管理頁選過時的預設值；設成 `fake` 時一律用假服務，管理頁的選擇不會生效。
 
-| | Deepgram | Speechmatics |
+| | OpenAI | Deepgram |
 |---|---|---|
-| 繁體中文 | Nova-3 單一語言模式列有 `zh-TW`（Chinese Mandarin, Traditional） | 普通話 `cmn`，可指定輸出繁體（`output_locale: cmn-Hant`，程式已設定） |
-| 英文 | Nova-3 `en` | `en` |
-| 中英夾雜 | Nova-3 的多語模式**不含** `zh-TW`（只有簡體與粵語），所以中英夾雜要靠單一語言模式自己處理，需實測 | 有「普通話＋英文」雙語模式 `cmn_en`，可在 `.env.local` 設 `SPEECHMATICS_LANGUAGE_ZH=cmn_en` 試 |
-| 即時串流 | Nova-3 支援串流；文件沒有逐一標示每個語言在串流下的支援，需實測確認 | 即時模式（Enhanced／Standard）支援其語言清單；`cmn` 的即時支援由文件推論，需實測確認 |
-| 參考價格（隨用隨付） | Nova-3 單一語言串流 US$0.0048／分鐘（促銷價，原價 0.0077） | 即時 Enhanced 約 US$0.80／小時；官網的 US$0.54 要同意把資料拿去訓練模型 |
-| 試用額度 | 註冊送免費額度（以官網為準） | 註冊送 US$100 額度，12 個月內有效 |
+| 模型 | `gpt-live-transcribe` | Nova-3 |
+| 參考價格（每條聲音每分鐘） | US$0.017 | US$0.0058（促銷價，原價 0.0092） |
+| 一小時面試（雙方聲音） | 約 US$2.04 | 約 US$0.70 |
+| 免費額度 | 符合資格的 ChatGPT Pro、Business 每月有 API 額度，要由擁有者領取 | 新帳號 US$200，不會過期 |
 
-### 2a. Deepgram
+價格查證日期：2026 年 12 月 23 日。辨識結果一律轉成台灣繁體。
 
-1. 到 https://console.deepgram.com/ 註冊並登入。
-2. 左側選你的專案 → **API Keys** → **Create a New API Key**。名稱填 `interviewloop-dev`，權限選 Member 即可。
-3. 複製金鑰，貼到 `.env.local`：`DEEPGRAM_API_KEY=...`
-4. 要測試時把 `STT_PROVIDER=deepgram`。
-5. **預算**：在 Billing 頁查看是否能設用量警示或上限；**建議警示設 US$10／月**。若後台沒有硬性上限，就靠本服務的每月花費上限與管理頁的 80% 警示。
+### 2a. OpenAI
 
-### 2b. Speechmatics
+1. ChatGPT 工作區的帳單設定 → **API credits benefit** → 領取，並選擇你擁有的 API 組織。
+2. 到 https://platform.openai.com/ ，在同一個組織建立 API key。
+3. 填入 `OPENAI_API_KEY`。不要開自動儲值，額度用完時才不會自動扣款。
 
-1. 到 https://portal.speechmatics.com/ 註冊並登入（不需信用卡即可拿到試用額度）。
-2. 到 **API Keys** 頁建立金鑰，名稱填 `interviewloop-dev`。
-3. 複製金鑰，貼到 `.env.local`：`SPEECHMATICS_API_KEY=...`
-   - **不要**打開「允許用我的資料訓練模型」這類選項。打開會比較便宜，但面試內容會被拿去訓練，和本服務的隱私權政策不符。
-4. 要測試時把 `STT_PROVIDER=speechmatics`。連線位址預設 `wss://eu.rt.speechmatics.com/v2`；也可改成官方的自動分流位址 `wss://global.rt.speechmatics.com/v2/`（`SPEECHMATICS_RT_URL`）。
-5. **預算**：試用額度用完前不會扣款；改成付費方案後，在帳單設定裡設用量警示，**建議 US$10／月**。
+### 2b. Deepgram
+
+1. 到 https://console.deepgram.com/ 註冊並登入（不用綁卡）。
+2. **API Keys** → **Create a New API Key**，權限選 Member。
+3. 填入 `DEEPGRAM_API_KEY`。
 
 ---
 
@@ -150,7 +147,7 @@ openssl rand -hex 32
 | 本服務的每月花費上限 | 管理頁「當月估算花費」 | NT$1,500（預設）；達 80% 管理頁警示，達上限拒絕新場次 |
 | Claude | Console → Spend limits | US$30／月 |
 | Deepgram | Console → Billing | 警示 US$10／月 |
-| Speechmatics | Portal → 帳單 | 警示 US$10／月（試用額度期間免費） |
+| OpenAI | Platform → Billing | 不開自動儲值 |
 | Azure 語音合成 | Cost Management → Budgets | US$5／月，80% 通知 |
 
 本服務的上限是依「估算」的費用計算，各服務後台的上限才是真正的最後一道防線，兩邊都要設。

@@ -1,4 +1,15 @@
 import type { NextConfig } from "next";
+import { readKeyFiles } from "./src/core/key-file";
+import { SERVICES } from "./src/core/service-keys";
+
+// 本機開發：服務金鑰只取自 .env.local（或它指定的 KEYS_FILE），不採用終端機環境裡同名的變數
+if (process.env.NODE_ENV === "development") {
+  const file = readKeyFiles();
+  for (const v of SERVICES.flatMap((s) => s.vars)) {
+    if (file[v]) process.env[v] = file[v];
+    else delete process.env[v];
+  }
+}
 
 // 手機第二螢幕在開發時從區域網路連進來（例如 192.168.1.20），要把該位址加進 DEV_LAN_ORIGINS
 const lanOrigins = (process.env.DEV_LAN_ORIGINS || "")

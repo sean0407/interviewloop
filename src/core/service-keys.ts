@@ -1,10 +1,10 @@
 // 真實服務需要的金鑰清單與檢查。只回報有或沒有，任何地方都不輸出內容。
-export type ServiceId = "claude" | "deepgram" | "speechmatics" | "azure" | "google";
+export type ServiceId = "claude" | "openai" | "deepgram" | "azure" | "google";
 
 export const SERVICES: { id: ServiceId; name: string; vars: string[]; usedFor: string; guide: string }[] = [
   { id: "claude", name: "Claude", vars: ["ANTHROPIC_API_KEY"], usedFor: "題庫、即時提示、模擬面試官、報告、截圖讀題", guide: "第 1 節" },
-  { id: "deepgram", name: "Deepgram", vars: ["DEEPGRAM_API_KEY"], usedFor: "語音辨識（兩家實測後選一家）", guide: "第 2a 節" },
-  { id: "speechmatics", name: "Speechmatics", vars: ["SPEECHMATICS_API_KEY"], usedFor: "語音辨識（兩家實測後選一家）", guide: "第 2b 節" },
+  { id: "openai", name: "OpenAI", vars: ["OPENAI_API_KEY"], usedFor: "語音辨識（管理頁可切換）", guide: "第 2a 節" },
+  { id: "deepgram", name: "Deepgram", vars: ["DEEPGRAM_API_KEY"], usedFor: "語音辨識（管理頁可切換）", guide: "第 2b 節" },
   { id: "azure", name: "Azure 語音合成", vars: ["AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION"], usedFor: "語音模擬面試的面試官聲音", guide: "第 3 節" },
   { id: "google", name: "Google 登入", vars: ["SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID", "SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET"], usedFor: "正式的登入方式", guide: "第 4 節" },
 ];

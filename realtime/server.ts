@@ -15,7 +15,8 @@ import { addSessionUsage, endSession, recordMetric, reportLostUsage, saveSession
 import { generateReport } from "../src/server/report";
 import { verifyViewerToken } from "../src/server/tokens";
 import { getAI, usageFromError } from "../src/core/ai";
-import { getStt, type SttProvider, type SttStream } from "../src/core/stt";
+import { getStt, resolveStt, type SttProvider, type SttStream } from "../src/core/stt";
+import { loadSettings } from "../src/server/plans";
 import { getVision } from "../src/core/vision";
 import { LiveEngine, type Card, type EngineEvent, type Segment } from "../src/core/live/engine";
 import { CodeLanguage } from "../src/core/ai/schemas";
@@ -54,7 +55,10 @@ class Room {
   private llm: UsageBuffer;
   private tick: NodeJS.Timeout | null = null;
   private graceTimer: NodeJS.Timeout | null = null;
-  private stt: SttProvider;
+  private stt!: SttProvider; // init() 依管理頁的選擇決定，整場不變
+  private sttKeywords: string[] = [];
+  private draining: Promise<void>[] = [];
+  private writes = new Set<PromiseLike<unknown>>(); // 還沒寫完的逐字稿
   private elapsedSec = 0;
   private maxSeconds: number;
   ended = false;
@@ -73,8 +77,8 @@ class Room {
     state: { max_seconds?: number },
     elapsed: number,
     readonly startedAt: number,
+    private savedStt: string | null,
   ) {
-    this.stt = getStt();
     this.llm = new UsageBuffer(
       (llm, batchId) => addSessionUsage(adminClient(), sessionId, { llm }, batchId),
       (llm, e) => void reportLostUsage({ sessionId, userId }, { llm }, e),
@@ -85,7 +89,17 @@ class Room {
 
   async init() {
     const db = adminClient();
+    // 這一場第一次連線時決定用哪一家並記下來；重啟或重連後沿用，不受之後的切換影響
+    const wanted = this.savedStt ?? (await loadSettings(db)).stt_provider;
+    const used = resolveStt(wanted);
+    this.stt = getStt(used);
+    if (used !== "fake" && wanted && used !== wanted) void logError({ sessionId: this.sessionId, userId: this.userId, source: "stt", message: `${wanted} 沒有金鑰，這一場改用 ${used}` });
+    if (used !== this.savedStt) {
+      const { error } = await db.from("sessions").update({ stt_provider: used }).eq("id", this.sessionId);
+      if (error) throw error;
+    }
     const { ctx, bank } = await loadJobContext(db, this.jobId, this.userId);
+    this.sttKeywords = [ctx.company, ctx.title].filter(Boolean);
     const { data: segs } = await db.from("transcript_segments").select("seq,speaker,text,t_ms").eq("session_id", this.sessionId).order("seq");
     const { data: cards } = await db.from("prompt_cards").select("*").eq("session_id", this.sessionId).order("seq");
     this.engine = new LiveEngine({
@@ -165,10 +179,13 @@ class Room {
     const db = adminClient();
     switch (e.type) {
       case "transcript":
-        if (this.kind === "live")
-          void db.from("transcript_segments").insert({ session_id: this.sessionId, user_id: this.userId, seq: e.seg.seq, speaker: e.seg.speaker, text: e.seg.text, t_ms: e.seg.tMs }).then(({ error }) => {
+        if (this.kind === "live") {
+          const write = db.from("transcript_segments").insert({ session_id: this.sessionId, user_id: this.userId, seq: e.seg.seq, speaker: e.seg.speaker, text: e.seg.text, t_ms: e.seg.tMs }).then(({ error }) => {
             if (error) void logError({ sessionId: this.sessionId, userId: this.userId, source: "transcript", message: error.message });
+            this.writes.delete(write);
           });
+          this.writes.add(write);
+        }
         // 手機第二螢幕只看提示卡：逐字稿只送給主控端
         this.broadcast({ type: "transcript", seg: e.seg }, "hosts");
         break;
@@ -209,21 +226,23 @@ class Room {
     });
     if (error) await logError({ sessionId: this.sessionId, userId: this.userId, source: "card", message: error.message });
     if (c.latencyFirstMs != null && c.trigger !== "code")
-      await recordMetric(db, { sessionId: this.sessionId, userId: this.userId, name: "card_first_ms", value: c.latencyFirstMs, meta: { source: c.source, trigger: c.trigger } });
+      await recordMetric(db, { sessionId: this.sessionId, userId: this.userId, name: "card_first_ms", value: c.latencyFirstMs, meta: { source: c.source, trigger: c.trigger, stt: this.stt.name } });
   }
 
   private openStream(ch: "other" | "self") {
     if (this.streams[ch]) return this.streams[ch]!;
     const startWall = Date.now();
-    const s = this.stt.open({
+    const s: SttStream = this.stt.open({
       language: this.language,
       channel: ch,
+      keywords: this.sttKeywords,
       handlers: {
         onPartial: (text) => this.broadcast({ type: "partial", speaker: ch, text }, "hosts"),
         onFinal: (r) => {
-          this.engine.setSttDown(false);
+          if (this.streams[ch]?.s === s) this.engine.setSttDown(false);
           this.engine.onFinal(ch, r.text, startWall + r.endMs);
         },
+        onWarning: (message) => void logError({ sessionId: this.sessionId, userId: this.userId, source: `stt_${ch}`, message }),
         onError: (err) => {
           void logError({ sessionId: this.sessionId, userId: this.userId, source: `stt_${ch}`, message: err.message });
           this.engine.setSttDown(true);
@@ -238,12 +257,13 @@ class Room {
   private dropStream(ch: "other" | "self") {
     const cur = this.streams[ch];
     if (!cur) return;
-    this.sttSeconds += cur.s.audioSeconds;
     try {
       cur.s.close();
     } catch {
       /* 已關閉 */
     }
+    // 最後幾句的結果回來、連線關閉後，才算得準實際送出的秒數
+    this.draining.push((cur.s.drained ?? Promise.resolve()).then(() => void (this.sttSeconds += cur.s.audioSeconds)));
     delete this.streams[ch];
     this.sttRetryAt = Date.now() + 3000;
   }
@@ -259,6 +279,7 @@ class Room {
     try {
       this.openStream(ch).s.write(buf.subarray(1));
     } catch (e) {
+      this.sttRetryAt = Date.now() + 3000; // 開不起來時隔幾秒再試，不要每包聲音都寫一筆錯誤
       this.engine.setSttDown(true);
       void logError({ sessionId: this.sessionId, userId: this.userId, source: "stt", message: (e as Error).message });
     }
@@ -366,12 +387,16 @@ class Room {
     this.ended = true;
     if (this.tick) clearInterval(this.tick);
     if (this.graceTimer) clearTimeout(this.graceTimer);
+    this.engine.setPaused(true); // 之後才到的文字只進逐字稿，不再觸發提示
     for (const ch of ["other", "self"] as const) this.dropStream(ch);
+    // 等最後一句話進逐字稿再結算與產生報告；轉接器自己最多等 3 秒，這裡再加一道保險
+    await Promise.race([Promise.all(this.draining), new Promise((r) => setTimeout(r, 5000))]);
+    await Promise.all(this.writes);
     const db = adminClient();
     // 資料庫出錯也一定要把房間移除、關閉連線（否則主控端重連會接到一個不計時的房間）
     try {
       await this.llm.settle();
-      if (this.sttSeconds) await saveSessionUsage(db, this.sessionId, { stt: [{ provider: this.stt.ratesKey, seconds: this.sttSeconds }] });
+      if (this.sttSeconds) await saveSessionUsage(db, this.sessionId, { stt: [{ provider: this.stt.ratesKey(this.language), seconds: this.sttSeconds }] });
       if (this.kind === "live") {
         // 最後一段不足一個計時週期的時間也要算；場次已從別處結束或被刪除時，補記到那一場（或帳本）
         const extra = this.clock.takeFinal(Date.now());
@@ -440,7 +465,7 @@ async function getRoom(sessionId: string): Promise<Room | null> {
   const p = (async () => {
     const { data: s } = await adminClient().from("sessions").select("*").eq("id", sessionId).maybeSingle();
     if (!s || s.status !== "active") return null;
-    const room = new Room(s.id, s.user_id, s.job_id, s.language, s.kind, s.state ?? {}, s.billable_seconds ?? 0, new Date(s.started_at).getTime());
+    const room = new Room(s.id, s.user_id, s.job_id, s.language, s.kind, s.state ?? {}, s.billable_seconds ?? 0, new Date(s.started_at).getTime(), s.stt_provider ?? null);
     await room.init();
     rooms.set(sessionId, room);
     return room;

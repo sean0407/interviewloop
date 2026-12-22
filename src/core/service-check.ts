@@ -4,14 +4,14 @@ import { ClaudeAI } from "./ai/claude";
 import { usageFromError, type LiveCardInput } from "./ai/provider";
 import { azureBillableChars, type Usage } from "./pricing";
 import { DeepgramStt } from "./stt/deepgram";
-import { SpeechmaticsStt } from "./stt/speechmatics";
+import { OpenAiStt } from "./stt/openai";
 import { SAMPLE_RATE, type SttProvider } from "./stt/types";
 import { AzureTts } from "./tts";
 
 export type CheckResult = { ok: boolean; detail: string; usage: Partial<Usage> };
 
 /** 每項連線測試的費用上限估計（美元），用來在送出前檢查累計上限 */
-export const CHECK_ESTIMATE_USD: Record<"claude" | "deepgram" | "speechmatics" | "azure", number> = { claude: 0.03, deepgram: 0.005, speechmatics: 0.01, azure: 0.002 };
+export const CHECK_ESTIMATE_USD: Record<"claude" | "openai" | "deepgram" | "azure", number> = { claude: 0.03, openai: 0.01, deepgram: 0.005, azure: 0.002 };
 
 
 const SAMPLE: LiveCardInput = {
@@ -84,11 +84,11 @@ export async function checkStt(stt: SttProvider, pcm: Buffer, timeoutMs = 20_000
     clearInterval(feed);
     stream?.close();
   });
-  return { ...result, usage: { stt: [{ provider: stt.ratesKey, seconds: stream?.audioSeconds ?? 0 }] } };
+  return { ...result, usage: { stt: [{ provider: stt.ratesKey("zh"), seconds: stream?.audioSeconds ?? 0 }] } };
 }
 
 export const deepgramFor = (key: string, url?: string) => new DeepgramStt(key, url);
-export const speechmaticsFor = (key: string, url?: string) => new SpeechmaticsStt(key, url);
+export const openaiFor = (key: string, url?: string) => new OpenAiStt(key, url);
 
 export async function checkAzure(key: string, region: string, endpoint?: string): Promise<CheckResult> {
   const text = "你好，我們開始吧。";

@@ -37,5 +37,5 @@ export function planTotals(plan: Item[] = COST_PLAN): PlanRow[] {
     minutes += (i.sttMinutes ?? 0) * i.times;
   }
   const stt = (k: string) => minutes * (STT_RATES[k].regularPerMinute ?? STT_RATES[k].perMinute);
-  return Object.entries({ claude, deepgram: stt("deepgram"), speechmatics: stt("speechmatics"), azure }).map(([service, usd]) => ({ service, usd, twd: usd * USD_TO_TWD, assumed: service === "claude" && assumed }));
+  return Object.entries({ claude, openai: stt("openai"), deepgram: stt("deepgram-multi"), azure }).map(([service, usd]) => ({ service, usd, twd: usd * USD_TO_TWD, assumed: service === "claude" && assumed }));
 }

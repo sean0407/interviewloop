@@ -1,4 +1,4 @@
-// npm run check:services [-- claude deepgram speechmatics azure google]：用 .env.local 的金鑰各送最小的真實請求（Claude 兩個模型各一次）。
+// npm run check:services [-- claude openai deepgram azure google]：用 .env.local 的金鑰各送最小的真實請求（Claude 兩個模型各一次）。
 // 缺金鑰的服務會略過並算未通過；花費記進本機帳本，快到上限就不送。
 import { env } from "./env"; // 一定要最先載入
 import { execFileSync } from "node:child_process";
@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { usageUsd } from "../src/core/spend-guard";
 import { LEDGER_FILE, SpendLedger } from "../src/core/spend-ledger";
-import { CHECK_ESTIMATE_USD, checkAzure, checkClaude, checkGoogle, checkStt, deepgramFor, speechmaticsFor, wavPcm, type CheckResult } from "../src/core/service-check";
+import { CHECK_ESTIMATE_USD, checkAzure, checkClaude, checkGoogle, checkStt, deepgramFor, openaiFor, wavPcm, type CheckResult } from "../src/core/service-check";
 import { checkKeys, redact, SERVICES, type ServiceId } from "../src/core/service-keys";
 
 /** 用 macOS 內建語音唸一句虛構的面試問題，輸出 16 kHz 單聲道 PCM */
@@ -19,8 +19,8 @@ function sampleSpeech(): Buffer {
 
 const run: Record<ServiceId, () => Promise<CheckResult>> = {
   claude: () => checkClaude(env.ANTHROPIC_API_KEY!),
+  openai: () => checkStt(openaiFor(env.OPENAI_API_KEY!), sampleSpeech()),
   deepgram: () => checkStt(deepgramFor(env.DEEPGRAM_API_KEY!), sampleSpeech()),
-  speechmatics: () => checkStt(speechmaticsFor(env.SPEECHMATICS_API_KEY!), sampleSpeech()),
   azure: () => checkAzure(env.AZURE_SPEECH_KEY!, env.AZURE_SPEECH_REGION!),
   google: () => checkGoogle(env.NEXT_PUBLIC_SUPABASE_URL ?? "", env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", env.SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID!),
 };

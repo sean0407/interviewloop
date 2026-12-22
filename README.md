@@ -2,7 +2,7 @@
 
 給中文母語求職者的 AI 面試助手：依履歷與職缺準備題庫與擬答、練習模擬面試、正式面試當下即時提示、面試後檢討。
 
-> 這一版全部以**假的 AI 服務**執行（不需任何金鑰）。Claude、Deepgram、Speechmatics、Azure 語音合成的轉接器已寫好，拿到金鑰後改環境變數即可切換，見 [docs/SETUP-KEYS.md](docs/SETUP-KEYS.md)。
+> 這一版全部以**假的 AI 服務**執行（不需任何金鑰）。Claude、OpenAI、Deepgram、Azure 語音合成的轉接器已寫好，但還沒用真實服務測過；語音辨識可在管理頁切換 OpenAI 或 Deepgram，見 [docs/SETUP-KEYS.md](docs/SETUP-KEYS.md)。
 
 ## 架構
 

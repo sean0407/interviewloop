@@ -145,6 +145,32 @@ test("每場即時協助與模擬都寫入延遲、用量、估算成本；管�
   // 候補名單
   await expect(ap.locator(`[data-testid="waitlist-row"][data-email="${email}"][data-plan="monthly"]`)).toBeVisible();
 
+  // 語音辨識：切換後寫進設定、畫面標示使用中；測試模式會說明還沒生效
+  const { data: before2 } = await db.from("app_settings").select("stt_provider").eq("id", 1).single();
+  try {
+    await db.from("app_settings").update({ stt_provider: "deepgram" }).eq("id", 1);
+    await ap.reload();
+    await expect(ap.getByTestId("stt-fake")).toBeVisible();
+    const openai = ap.locator('[data-testid="stt-choice"][data-provider="openai"]');
+    const sent = ap.waitForRequest((r) => r.method() === "POST" && Boolean(r.headers()["next-action"]));
+    await openai.getByTestId("stt-switch").click();
+    const action = await sent;
+    await expect(openai.getByTestId("stt-current")).toBeVisible();
+    await expect(ap.getByTestId("admin-stt")).toHaveAttribute("data-selected", "openai");
+    expect((await db.from("app_settings").select("stt_provider").eq("id", 1).single()).data!.stt_provider).toBe("openai");
+    // 同一個請求：一般會員直接重送無效，管理者重送有效
+    const provider = async () => (await db.from("app_settings").select("stt_provider").eq("id", 1).single()).data!.stt_provider;
+    const h = action.headers();
+    const replay = (p: typeof page) => p.request.post("/admin", { headers: { "next-action": h["next-action"], "content-type": h["content-type"], origin: new URL(ap.url()).origin }, data: action.postDataBuffer()! });
+    await db.from("app_settings").update({ stt_provider: "deepgram" }).eq("id", 1);
+    await replay(page);
+    expect(await provider()).toBe("deepgram");
+    await replay(ap);
+    expect(await provider()).toBe("openai");
+  } finally {
+    await db.from("app_settings").update({ stt_provider: before2!.stt_provider }).eq("id", 1);
+  }
+
   // 花費上限設定
   const { data: st } = await db.from("app_settings").select("monthly_cap_twd").eq("id", 1).single();
   const original = Number(st!.monthly_cap_twd);

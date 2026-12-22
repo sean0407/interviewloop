@@ -7,7 +7,7 @@ const THIRD_PARTIES: { name: string; purpose: string; data: string }[] = [
   { name: "Supabase", purpose: "資料庫、登入與檔案儲存", data: "帳號、履歷檔、職缺資料、題庫、逐字稿、報告、你選擇保存的自己錄音" },
   { name: "Google", purpose: "以 Google 帳號登入", data: "電子郵件與基本帳號資訊" },
   { name: "Anthropic（Claude）", purpose: "解析履歷與職缺、產生題庫與擬答、即時提示、模擬面試官、檢討報告、截圖讀題", data: "與該次請求有關的履歷、職缺、題庫、逐字稿文字或你貼上的截圖" },
-  { name: "語音辨識服務（Deepgram 或 Speechmatics，擇一）", purpose: "把聲音即時轉成文字", data: "面試中雙方的聲音串流（只即時處理，本服務不保存對方的聲音）" },
+  { name: "語音辨識服務（OpenAI 或 Deepgram，每場使用其中一家）", purpose: "把聲音即時轉成文字", data: "面試中雙方的聲音串流（只即時處理，本服務不保存對方的聲音）" },
   { name: "Microsoft Azure 語音合成", purpose: "語音模擬面試的面試官聲音", data: "面試官要說的文字" },
   { name: "Vercel 與即時協助伺服器的主機", purpose: "網站與即時連線的運作", data: "連線紀錄與傳輸中的資料" },
 ];

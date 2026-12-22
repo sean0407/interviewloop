@@ -1,6 +1,7 @@
 // 完成條件 3、4：網頁版即時協助（以預錄音訊與腳本化的逐字稿事件驅動）與降級
 import { expect, test, type Page } from "@playwright/test";
 import { admin, createJobWithBank, fault, finalizeQuestion, inject, signUp, startLive } from "./helpers";
+import { accessToken, hostSocket } from "./ws";
 import { installFakeMedia } from "./audio";
 import { TECH } from "../fixtures/personas";
 
@@ -194,4 +195,29 @@ test("逐句串流：完整卡產生完之前就能看到第一行；舊題目�
     expect(seen).toContain("B:partial:text");
     expect(seen.slice(seen.findIndex((x) => x.startsWith("B"))).every((x) => x.startsWith("B"))).toBe(true);
   }
+});
+
+test("說到一半按結束：最後一句仍寫進逐字稿，但不再觸發提示；場次會記下用哪一家語音辨識", async ({ page }) => {
+  const { userId, jobId } = await setup(page);
+  await admin().from("profiles").update({ live_rules_accepted_at: new Date().toISOString() }).eq("id", userId);
+  const { data: u } = await admin().auth.admin.getUserById(userId);
+  const token = await accessToken(u.user!.email!);
+  const { sessionId } = await (await page.request.post("/api/sessions", { data: { jobId, kind: "live" } })).json();
+  const s = await hostSocket(token, sessionId);
+  // 對方說話 0.5 秒（第一個位元組 0＝對方），還沒停頓就結束
+  for (let i = 0; i < 5; i++) {
+    const pcm = Buffer.alloc(1 + 3200);
+    for (let k = 0; k < 1600; k++) pcm.writeInt16LE(Math.round(Math.sin(k / 6) * 8000), 1 + k * 2);
+    s.ws.send(pcm);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  s.ws.send(JSON.stringify({ type: "end" }));
+  await s.waitFor((m) => m.type === "ended");
+  const { data: segs } = await admin().from("transcript_segments").select("speaker,text").eq("session_id", sessionId);
+  expect(segs).toEqual([{ speaker: "other", text: INTRO }]);
+  const { data: cards } = await admin().from("prompt_cards").select("id").eq("session_id", sessionId);
+  expect(cards).toEqual([]);
+  const { data: row } = await admin().from("sessions").select("stt_provider,usage").eq("id", sessionId).single();
+  expect(row!.stt_provider).toBe("fake");
+  expect(row!.usage.stt[0].seconds).toBeCloseTo(0.5, 1);
 });

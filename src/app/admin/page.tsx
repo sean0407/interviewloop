@@ -4,8 +4,8 @@ import { BrandMark } from "@/components/Brand";
 import { T } from "@/copy/zh";
 import { requireAdmin } from "@/lib/auth";
 import { adminClient } from "@/server/admin";
-import { latencyOverview, sessionLog, spendOverview, usersOverview, waitlistOverview } from "@/server/admin-data";
-import { createInviteCode, setInviteDisabled, setMonthlyCap, updateUserPlan } from "./actions";
+import { latencyOverview, sessionLog, spendOverview, sttOverview, usersOverview, waitlistOverview } from "@/server/admin-data";
+import { createInviteCode, setInviteDisabled, setMonthlyCap, setSttProvider, updateUserPlan } from "./actions";
 
 export const metadata = { title: "管理" };
 
@@ -19,12 +19,13 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
   const db = adminClient();
-  const [spend, { users, plans }, latency, waitlist, { data: invites }] = await Promise.all([
+  const [spend, { users, plans }, latency, waitlist, { data: invites }, stt] = await Promise.all([
     spendOverview(db),
     usersOverview(db, q),
     latencyOverview(db),
     waitlistOverview(db),
     db.from("invite_codes").select("*").order("created_at", { ascending: false }).limit(100),
+    sttOverview(db),
   ]);
   const log = await sessionLog(db, q ? users.map((u) => u.id) : null);
   const shareTotal = spend.share.llm + spend.share.stt + spend.share.tts + spend.share.other;
@@ -44,6 +45,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
           <h1 className="serif mt-2 text-4xl font-bold">管理</h1>
           <nav className="mt-4 flex flex-wrap gap-4 text-sm text-ink-2">
             <a href="#spend">花費</a>
+            <a href="#stt">語音辨識</a>
             <a href="#latency">延遲</a>
             <a href="#invites">邀請碼</a>
             <a href="#users">使用者</a>
@@ -90,6 +92,37 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
               </ul>
               {shareTotal === 0 && <p className="mt-2 text-xs text-muted">本月尚無花費（假實作不計費）。</p>}
             </div>
+          </div>
+        </section>
+
+        {/* 語音辨識 */}
+        <section id="stt" data-testid="admin-stt" data-selected={stt.selected ?? ""}>
+          <h2 className="serif text-2xl font-bold">語音辨識</h2>
+          <p className="mt-1 text-sm text-muted">切換後，新開始的面試才會套用；進行中的面試不受影響。</p>
+          {stt.fake && (
+            <p className="mt-3 rounded border border-brass bg-brass/10 p-3 text-sm text-ink" data-testid="stt-fake">
+              目前是測試模式，面試使用假的語音辨識。設定 STT_PROVIDER 為真實服務後，這裡的選擇才會生效。
+            </p>
+          )}
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {stt.choices.map((c) => (
+              <form key={c.id} action={setSttProvider} className="panel flex flex-wrap items-center justify-between gap-3 p-4" data-testid="stt-choice" data-provider={c.id}>
+                <input type="hidden" name="provider" value={c.id} />
+                <div>
+                  <p className="font-semibold">{c.name}</p>
+                  <p className="text-sm text-muted">{c.model}</p>
+                  <p className="text-sm text-muted">每小時面試約 US${c.usdPerHour.toFixed(2)}（估算）</p>
+                  {c.ready && !c.hasKey && <p className="text-sm text-muted">還沒有金鑰</p>}
+                </div>
+                {stt.selected === c.id ? (
+                  <span className="font-semibold text-pine" data-testid="stt-current">使用中</span>
+                ) : c.ready ? (
+                  <button className="btn btn-primary !min-h-9 text-sm" data-testid="stt-switch">改用 {c.name}</button>
+                ) : (
+                  <span className="text-sm text-rust">還沒有金鑰</span>
+                )}
+              </form>
+            ))}
           </div>
         </section>
 
@@ -285,7 +318,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
                     </td>
                     <td className="py-2 pr-3 text-xs" data-testid="session-usage">
                       <div className="whitespace-nowrap">模型 {s.llmTokens.toLocaleString()} tokens</div>
-                      <div className="whitespace-nowrap">辨識 {s.sttSeconds}s・合成 {s.ttsChars} 字</div>
+                      <div className="whitespace-nowrap">辨識{s.sttNames && ` ${s.sttNames}`} {s.sttSeconds}s・合成 {s.ttsChars} 字</div>
                     </td>
                     <td className="py-2 pr-3 font-mono" data-testid="session-cost">US${s.costUsd.toFixed(4)}</td>
                     <td className="min-w-40 py-2 text-xs text-rust" data-testid="session-errors">{s.errors.length ? s.errors.slice(0, 3).join("；") : <span className="text-muted">—</span>}</td>

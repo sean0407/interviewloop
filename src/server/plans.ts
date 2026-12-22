@@ -11,7 +11,7 @@ export async function loadPlans(db: SupabaseClient): Promise<Record<string, Plan
 export async function loadSettings(db: SupabaseClient) {
   const { data, error } = await db.from("app_settings").select("*").eq("id", 1).single();
   if (error) throw error;
-  return data as { monthly_cap_twd: number; usd_to_twd: number; warn_ratio: number; invite_required: boolean };
+  return data as { monthly_cap_twd: number; usd_to_twd: number; warn_ratio: number; invite_required: boolean; stt_provider: string | null };
 }
 
 export async function loadSpend(db: SupabaseClient, now = new Date()): Promise<SpendState> {

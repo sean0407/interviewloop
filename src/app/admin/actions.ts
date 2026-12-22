@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
+import { STT_CHOICES, sttReady, type SttChoice } from "@/core/stt/choice";
 import { assertAdmin } from "@/lib/auth";
 import { adminClient } from "@/server/admin";
 
@@ -88,6 +89,16 @@ export async function setMonthlyCap(fd: FormData) {
   await assertAdmin();
   const cap = z.coerce.number().min(0).max(10_000_000).parse(fd.get("cap"));
   const { error } = await adminClient().from("app_settings").update({ monthly_cap_twd: cap, updated_at: new Date().toISOString() }).eq("id", 1);
+  if (error) throw new Error(error.message);
+  revalidatePath("/admin");
+}
+
+/** 切換語音辨識服務。之後開始的場次才套用，進行中的場次用原本那一家到結束 */
+export async function setSttProvider(fd: FormData) {
+  await assertAdmin();
+  const id = z.enum(STT_CHOICES.map((c) => c.id) as [SttChoice, ...SttChoice[]]).parse(fd.get("provider"));
+  if (!sttReady(id)) throw new Error("這個服務還沒有金鑰，不能切換");
+  const { error } = await adminClient().from("app_settings").update({ stt_provider: id, updated_at: new Date().toISOString() }).eq("id", 1);
   if (error) throw new Error(error.message);
   revalidatePath("/admin");
 }

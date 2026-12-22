@@ -254,7 +254,7 @@ describe("開發期間的花費保護", () => {
     const l = new SpendLedger(file());
     let sec = 0;
     let closed = 0;
-    const inner: SttProvider = { name: "deepgram", ratesKey: "deepgram", open: () => ({ write: () => void (sec += 200), close: () => void closed++, get audioSeconds() { return sec; } }) };
+    const inner: SttProvider = { name: "deepgram", ratesKey: () => "deepgram", open: () => ({ write: () => void (sec += 200), close: () => void closed++, get audioSeconds() { return sec; } }) };
     const errors: string[] = [];
     const s = guardStt(inner, l).open({ language: "zh", channel: "other", handlers: { onFinal: () => {}, onError: (e) => errors.push(e.message) } });
     const b = Buffer.alloc(2);

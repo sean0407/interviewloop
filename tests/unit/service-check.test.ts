@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { claudeClient } from "../../src/core/ai/claude";
 import { planTotals } from "../../src/core/cost-plan";
-import { checkAzure, checkClaude, checkGoogle, checkStt, deepgramFor, speechmaticsFor, wavPcm } from "../../src/core/service-check";
+import { checkAzure, checkClaude, checkGoogle, checkStt, deepgramFor, openaiFor, wavPcm } from "../../src/core/service-check";
+import { readKeyFiles } from "../../src/core/key-file";
 import { checkKeys, formatKeys, onlyFileKeys, redact } from "../../src/core/service-keys";
 import { SPEND_STOP_TWD, SpendCapError, SpendLedger } from "../../src/core/spend-ledger";
 import { fakeWav } from "../../src/core/tts";
@@ -120,7 +121,7 @@ for (let i = 0; i < 10; i++) try { l.reserve("claude", "w", 0.5); } catch {}`);
 
   it("實測計畫的預估，每個服務都低於停止線", () => {
     const rows = planTotals();
-    expect(rows.map((r) => r.service)).toEqual(["claude", "deepgram", "speechmatics", "azure"]);
+    expect(rows.map((r) => r.service)).toEqual(["claude", "openai", "deepgram", "azure"]);
     for (const r of rows) {
       expect(r.twd, r.service).toBeGreaterThan(0);
       expect(r.twd, r.service).toBeLessThan(SPEND_STOP_TWD);
@@ -181,17 +182,24 @@ describe("連線測試", () => {
     expect(r.usage.stt![0].seconds).toBeGreaterThan(0);
   });
 
-  it("Speechmatics：完成開始握手後送音訊，收到定稿就通過", async () => {
-    const url = await socket((ws) => {
-      ws.on("message", (d, isBinary) => {
-        if (!isBinary && JSON.parse(d.toString()).message === "StartRecognition") ws.send(JSON.stringify({ message: "RecognitionStarted" }));
-        if (isBinary) {
-          ws.send(JSON.stringify({ message: "AddTranscript", metadata: { transcript: "請介紹專案", start_time: 0, end_time: 1 } }));
-          ws.send(JSON.stringify({ message: "EndOfUtterance" }));
+  it("OpenAI：完成設定後送聲音，說完一句送 commit，收到定稿就通過", async () => {
+    let auth = "";
+    const url = await socket((ws, req) => {
+      auth = String(req.headers.authorization);
+      ws.send(JSON.stringify({ type: "session.created" }));
+      ws.on("message", (d) => {
+        const m = JSON.parse(d.toString()) as { type: string };
+        if (m.type === "session.update") ws.send(JSON.stringify({ type: "session.updated" }));
+        if (m.type === "input_audio_buffer.commit") {
+          ws.send(JSON.stringify({ type: "input_audio_buffer.committed", item_id: "a" }));
+          ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.completed", item_id: "a", transcript: "請介紹專案" }));
         }
       });
     });
-    expect(await checkStt(speechmaticsFor("sm-key", url), pcm, 3000, 5)).toMatchObject({ ok: true });
+    const r = await checkStt(openaiFor("oa-key", url), pcm, 3000, 5);
+    expect(r).toMatchObject({ ok: true });
+    expect(auth).toBe("Bearer oa-key");
+    expect(r.usage.stt![0]).toMatchObject({ provider: "openai" });
   });
 
   it("語音辨識：被拒絕或一直沒有結果都算未通過", async () => {
@@ -229,6 +237,20 @@ describe("連線測試", () => {
 });
 
 describe("只用授權的金鑰與官方網址", () => {
+  it("KEYS_FILE：從共用檔補上服務金鑰，.env.local 有填的優先，檔案裡其他內容不採用", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "il-shared-"));
+    const shared = path.join(dir, "keys.env");
+    fs.writeFileSync(shared, "OPENAI_API_KEY=shared-o\nDEEPGRAM_API_KEY=shared-d\nNEON_API_KEY=other\n");
+    const env = path.join(dir, ".env.local");
+    fs.writeFileSync(env, `KEYS_FILE=${shared}\nOPENAI_API_KEY=local-o\nDEEPGRAM_API_KEY=\n`);
+    const r = readKeyFiles(env);
+    expect(r.OPENAI_API_KEY).toBe("local-o");
+    expect(r.DEEPGRAM_API_KEY).toBe("shared-d");
+    expect(r.NEON_API_KEY).toBeUndefined();
+    fs.writeFileSync(env, `KEYS_FILE=${dir}/missing.env\n`);
+    expect(() => readKeyFiles(env)).toThrow(/不存在/);
+  });
+
   it("終端機環境裡同名的金鑰不採用，只認 .env.local", () => {
     const shell = { ANTHROPIC_API_KEY: "from-shell", PATH: "/bin" };
     const none = onlyFileKeys(shell, {});

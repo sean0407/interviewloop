@@ -1,6 +1,8 @@
 // 管理頁要看的資料。只在 requireAdmin 之後以伺服器權限讀取。
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { estimateCost, type Usage } from "../core/pricing";
+import { estimateCost, STT_RATES, type Usage } from "../core/pricing";
+import { providerName } from "../core/provider-env";
+import { resolveStt, hasKey, STT_CHOICES, sttLabel, sttReady } from "../core/stt/choice";
 import { liveRemainingSeconds, mockRemainingSeconds, effectivePlanId, spendStatus } from "../core/quota";
 import { latencyStat, summarizeLatency } from "../core/latency";
 import { loadPlans, loadSpend, loadSettings } from "./plans";
@@ -29,6 +31,22 @@ export async function spendOverview(db: SupabaseClient, now = new Date()) {
   // 沒有細項的手動花費（例如管理者補登）計入「其他」
   const other = Math.max(0, spend.monthSpendUsd - share.llm - share.stt - share.tts);
   return { ...st, capTwd: Number(settings.monthly_cap_twd), warnRatio: Number(settings.warn_ratio), usdToTwd: spend.usdToTwd, monthSpendUsd: spend.monthSpendUsd, share: { ...share, other } };
+}
+
+/** 語音辨識的目前選擇，以及每一家能不能用 */
+export async function sttOverview(db: SupabaseClient) {
+  const settings = await loadSettings(db);
+  const fake = providerName("STT_PROVIDER") === "fake";
+  const used = resolveStt(settings.stt_provider);
+  // 假服務模式下仍顯示管理者選過的那一家，切換到真實服務後就會套用
+  const selected = STT_CHOICES.find((c) => c.id === settings.stt_provider)?.id ?? (used === "fake" ? null : used);
+  // OpenAI 一種價格；Deepgram 依實際使用的中英夾雜模式計價
+  const rate = { openai: STT_RATES.openai, deepgram: STT_RATES["deepgram-multi"] };
+  return {
+    fake,
+    selected,
+    choices: STT_CHOICES.map((c) => ({ id: c.id, name: c.name, model: c.model, ready: sttReady(c.id), hasKey: hasKey(c.id), usdPerHour: rate[c.id].perMinute * 120 })),
+  };
 }
 
 export async function usersOverview(db: SupabaseClient, q: string, now = new Date()) {
@@ -96,6 +114,7 @@ export async function sessionLog(db: SupabaseClient, userIds: string[] | null, l
       lat,
       llmTokens: (u.llm ?? []).reduce((a, x) => a + x.inputTokens + x.outputTokens, 0),
       sttSeconds: Math.round((u.stt ?? []).reduce((a, x) => a + x.seconds, 0)),
+      sttNames: [...new Set((u.stt ?? []).map((x) => sttLabel(x.provider)))].join("、"),
       ttsChars: (u.tts ?? []).reduce((a, x) => a + x.chars, 0),
       costUsd: Number(s.est_cost_usd ?? 0),
       errors: myErrs.map((e) => `${e.source}：${e.message}`),
