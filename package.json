@@ -1,0 +1,56 @@
+{
+  "name": "interviewloop",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -k -n web,rt -c blue,green \"npm:dev:web\" \"npm:dev:rt\"",
+    "dev:web": "env -u ANTHROPIC_API_KEY next dev -p 3100",
+    "dev:rt": "tsx watch realtime/server.ts",
+    "rt": "tsx realtime/server.ts",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "lint": "eslint",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "keys": "tsx scripts/keys.ts",
+    "check:services": "tsx scripts/check-services.ts",
+    "cost:plan": "tsx scripts/cost-plan.ts",
+    "sb": "bash scripts/sb.sh"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
+    "mammoth": "^1.13.1",
+    "next": "16.5.0",
+    "qrcode": "^1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1",
+    "unpdf": "^2.2.3",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^24.19.4",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/ws": "^8.18.2",
+    "concurrently": "^10.1.0",
+    "dotenv": "^18.0.10",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.0",
+    "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "esbuild": false
+  },
+  "license": "AGPL-3.0-only"
+}

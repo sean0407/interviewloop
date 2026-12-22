@@ -1,0 +1,20 @@
+{
+  "name": "interviewloop-desktop",
+  "productName": "InterviewLoop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "InterviewLoop Mac 版：系統聲音與麥克風分開擷取的即時面試協助",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "dist": "bash ./scripts/dist.sh",
+    "lint": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.9.3"
+  }
+}

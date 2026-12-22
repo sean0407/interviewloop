@@ -1,0 +1,26 @@
+# 未簽章的 Mac 安裝檔（.dmg）。輸出位置由 scripts/dist.sh 指定（放外接硬碟）。
+appId: tw.interviewloop.desktop
+productName: InterviewLoop
+copyright: InterviewLoop
+files:
+  - dist/**
+  - package.json
+asar: true
+protocols:
+  - name: InterviewLoop
+    schemes:
+      - interviewloop
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  identity: null
+  hardenedRuntime: false
+  minimumSystemVersion: "13.0"
+  extendInfo:
+    NSMicrophoneUsageDescription: InterviewLoop 需要使用麥克風，把你自己說的話轉成文字，用於提示與檢討報告。
+    NSAudioCaptureUsageDescription: InterviewLoop 需要擷取電腦播放的聲音，把面試官說的話即時轉成文字；聲音不會被保存。
+dmg:
+  title: InterviewLoop

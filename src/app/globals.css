@@ -1,0 +1,345 @@
+@import "tailwindcss";
+
+/*
+  視覺方向：「顧問的簡報檔案」
+  - 象牙色紙張底、墨藍文字、黃銅色重點；標題用襯線字，像一份為你準備的簡報。
+  - 即時協助改用深色「夜桌」模式：提示卡大字、高對比，四種答案來源用印章式標籤區分。
+  - 字型只用系統內建字型，不依賴網路下載。
+*/
+
+@theme {
+  --color-paper: #f4f0e6;
+  --color-paper-2: #ebe5d6;
+  --color-card: #fbf9f4;
+  --color-ink: #17202c;
+  --color-ink-2: #3a4554;
+  --color-muted: #6b7280;
+  --color-rule: #d8d0bd;
+  --color-brass: #a8742a;
+  --color-brass-2: #c79545;
+  --color-pine: #2f5d50;
+  --color-rust: #a4452c;
+  --color-sky: #2f5f8a;
+  --color-night: #0d1117;
+  --color-night-2: #161c25;
+  --color-night-3: #222b38;
+  --color-chalk: #f3efe6;
+
+  --color-src-finalized: #4fb286;
+  --color-src-draft: #d9a441;
+  --color-src-generated: #6fa8dc;
+  --color-src-knowledge: #e07a5f;
+
+  --font-serif: "Source Han Serif TC", "Noto Serif TC", "Songti TC", "STSong", "PMingLiU", serif;
+  --font-sans: "PingFang TC", "Noto Sans TC", "Source Han Sans TC", "Microsoft JhengHei", "Heiti TC", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Menlo", "Consolas", monospace;
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  min-height: 100dvh;
+  /* 長的英文字或網址要能斷行，否則會把手機版面撐寬 */
+  overflow-wrap: anywhere;
+  background:
+    radial-gradient(1200px 600px at 100% -10%, rgba(168, 116, 42, 0.08), transparent 60%),
+    linear-gradient(var(--color-paper), var(--color-paper));
+}
+
+/* 紙張的細微紋理 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.35;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.35  0 0 0 0 0.3  0 0 0 0 0.2  0 0 0 0.06 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+  z-index: 0;
+}
+/* 放在 base 層：不能蓋過即時協助畫面的 fixed 滿版設定 */
+@layer base {
+  body > * {
+    position: relative;
+    z-index: 1;
+  }
+  /* 滿版畫面出現時拿掉網站選單，鍵盤也不會按到底下看不見的連結 */
+  body:has(> [data-fullscreen]) > header {
+    display: none;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brass);
+  outline-offset: 2px;
+}
+
+@layer components {
+  .serif {
+    font-family: var(--font-serif);
+  }
+  .folio {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--color-brass);
+  }
+  .rule {
+    border-top: 1px solid var(--color-rule);
+  }
+  .panel {
+    background: var(--color-card);
+    border: 1px solid var(--color-rule);
+    border-radius: 6px;
+    box-shadow: 0 1px 0 rgba(23, 32, 44, 0.04), 0 12px 30px -18px rgba(23, 32, 44, 0.25);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    padding: 0 1.1rem;
+    border-radius: 4px;
+    font-weight: 600;
+    /* 中文按鈕只在標點處折行，「登入」不會被拆成兩行 */
+    word-break: keep-all;
+    letter-spacing: 0.02em;
+    transition: background 0.15s, color 0.15s, border-color 0.15s, transform 0.1s;
+    cursor: pointer;
+  }
+  .btn:active {
+    transform: translateY(1px);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background: var(--color-ink);
+    color: var(--color-chalk);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #243142;
+  }
+  .btn-brass {
+    background: var(--color-brass);
+    color: #fff;
+  }
+  .btn-brass:hover:not(:disabled) {
+    background: #8f6222;
+  }
+  .btn-ghost {
+    border: 1px solid var(--color-rule);
+    background: transparent;
+    color: var(--color-ink);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    border-color: var(--color-ink-2);
+  }
+  .btn-danger {
+    border: 1px solid #d9b3a8;
+    color: var(--color-rust);
+    background: transparent;
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: #f6e6e1;
+  }
+  .field {
+    width: 100%;
+    border: 1px solid var(--color-rule);
+    background: #fffdf8;
+    border-radius: 4px;
+    padding: 0.6rem 0.75rem;
+    color: var(--color-ink);
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--color-brass);
+    box-shadow: 0 0 0 3px rgba(168, 116, 42, 0.15);
+  }
+  .label {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--color-ink-2);
+    margin-bottom: 0.35rem;
+    letter-spacing: 0.04em;
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: 2px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    border: 1px solid currentColor;
+    white-space: nowrap;
+  }
+  /* 表格欄位不從英文單字中間斷開 */
+  td,
+  th {
+    overflow-wrap: break-word;
+  }
+  /* 文字多的表格：手機上每一列改成上下排列 */
+  @media (max-width: 40rem) {
+    .table-stack thead {
+      display: none;
+    }
+    .table-stack tr {
+      display: block;
+      padding-block: 0.5rem;
+    }
+    .table-stack td {
+      display: block;
+      padding: 0.15rem 0;
+    }
+    .table-stack td[data-label]::before {
+      content: attr(data-label);
+      font-weight: 600;
+    }
+  }
+  /* 左右捲動的表格：標題不折行，短欄位不被壓成直排 */
+  .table-wide {
+    min-width: 44rem;
+    overflow-wrap: break-word;
+  }
+  .table-wide th,
+  .table-wide button {
+    white-space: nowrap;
+  }
+  /* 印章式的答案來源標籤 */
+  .stamp {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.15rem 0.6rem;
+    border: 1.5px solid currentColor;
+    border-radius: 3px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    transform: rotate(-1.5deg);
+    white-space: nowrap;
+  }
+  .stamp::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: currentColor;
+  }
+  .src-finalized {
+    color: var(--color-src-finalized);
+  }
+  .src-draft {
+    color: var(--color-src-draft);
+  }
+  .src-generated {
+    color: var(--color-src-generated);
+  }
+  .src-knowledge,
+  .src-code {
+    color: var(--color-src-knowledge);
+  }
+  .src-unavailable {
+    color: #c9c3b5;
+  }
+
+  /* 夜桌模式（即時協助、手機第二螢幕） */
+  .night {
+    background: var(--color-night);
+    color: var(--color-chalk);
+  }
+  .night .panel {
+    background: var(--color-night-2);
+    border-color: var(--color-night-3);
+    box-shadow: none;
+  }
+  .night .field {
+    background: var(--color-night-2);
+    border-color: var(--color-night-3);
+    color: var(--color-chalk);
+  }
+  .night .btn-ghost {
+    border-color: var(--color-night-3);
+    color: var(--color-chalk);
+  }
+  .night .btn-ghost:hover:not(:disabled) {
+    border-color: #4a5566;
+  }
+  .night .rule {
+    border-color: var(--color-night-3);
+  }
+  .cue-first {
+    font-size: clamp(1.6rem, 2.6vw, 2.4rem);
+    line-height: 1.35;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: #fffaf0;
+  }
+  .cue-point {
+    font-size: clamp(1.1rem, 1.6vw, 1.4rem);
+    line-height: 1.55;
+    color: #e9e4d8;
+  }
+  .reveal {
+    animation: reveal 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .dot {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 999px;
+    display: inline-block;
+  }
+  .meter {
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--color-night-3);
+    overflow: hidden;
+  }
+  .meter > span {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, var(--color-src-finalized), var(--color-src-draft));
+    transition: width 0.1s linear;
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(79, 178, 134, 0.6);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(79, 178, 134, 0);
+  }
+}
+.live-dot {
+  animation: pulse-ring 1.6s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .live-dot {
+    animation: none;
+  }
+}
