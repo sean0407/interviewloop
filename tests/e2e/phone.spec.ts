@@ -43,6 +43,12 @@ test("一次性配對碼連結、不需登入、提示卡同步；配對碼用�
   await inject(page, "other", "請說明一次你和同事意見不同的經驗，最後怎麼解決？");
   await expect(phone.getByTestId("card-first")).toContainText("請看電腦上的定稿答案");
   await expect(phone.getByTestId("finalized-list")).toHaveCount(0);
+  await expect(phone.getByText("還沒有定稿的答案")).toHaveCount(0);
+  await openView(page, "程式題");
+  await page.getByTestId("code-problem").fill("機密題目：反轉一個單向鏈結串列。");
+  await page.getByTestId("code-submit").click();
+  await expect(phone.getByTestId("card-question")).toHaveText("程式題");
+  await expect(phone.getByText("機密題目")).toHaveCount(0);
   await fault(page, "ai", false);
 
   // 手機重新整理：沿用已換到的權杖，仍可觀看

@@ -37,13 +37,15 @@ async function withUsage<T>(userId: string, kind: "prep" | "bank", run: (usage: 
   }
 }
 
-export async function createJob(_prev: { error: string | null }, form: FormData): Promise<{ error: string | null }> {
+type Created = { error: string | null; jobId?: string };
+/** 成功時回傳編號，由畫面清掉草稿再轉頁：草稿只在確定建立好之後才清 */
+export async function createJob(_prev: Created, form: FormData): Promise<Created> {
   const { user, profile } = await requireProfile();
   return withUsage(user.id, "prep", (usage) => createJobWith(user, profile, form, usage));
 }
 
 type Member = Awaited<ReturnType<typeof requireProfile>>;
-async function createJobWith(user: Member["user"], profile: Member["profile"], form: FormData, usage: LlmUsage[]): Promise<{ error: string | null }> {
+async function createJobWith(user: Member["user"], profile: Member["profile"], form: FormData, usage: LlmUsage[]): Promise<Created> {
   const supabase = await createClient();
   const parsed = JobInput.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "有欄位沒填好，請檢查公司、職稱和職缺描述。" };
@@ -109,7 +111,8 @@ async function createJobWith(user: Member["user"], profile: Member["profile"], f
   if (error) return { error: /max_jobs/.test(error.message) ? "職缺數已達上限，刪掉不用的職缺就能再新增。" : sayError(error, "職缺沒有建立成功，請再按一次。") };
   // 比對失敗時照樣進到職缺頁（那裡可以再按一次比對）；停在表單會讓人重送、多出一個重複的職缺
   await analyzeJob(adminClient(), job.id, user.id, usage).catch(() => undefined);
-  redirect(`/app/jobs/${job.id}`);
+  revalidatePath("/app");
+  return { error: null, jobId: job.id };
 }
 
 async function ownJob(jobId: string) {
@@ -224,7 +227,8 @@ export async function deleteJob(jobId: string): Promise<{ error: string | null }
   const db = adminClient();
   const { data: job } = await db.from("jobs").select("resume_id").eq("id", jobId).eq("user_id", user.id).single();
   if (!job) return { error: "找不到這個職缺，請重新整理頁面。" };
-  const { data: sessions } = await db.from("sessions").select("id,status,recording_path").eq("job_id", jobId).eq("user_id", user.id);
+  const { data: sessions, error: listErr } = await db.from("sessions").select("id,status,recording_path").eq("job_id", jobId).eq("user_id", user.id);
+  if (listErr) return { error: sayError(listErr, NOT_DELETED) }; // 查不到場次就不刪，免得留下沒人清的錄音
   // 進行中的場次先結算，用量照常計入額度
   for (const s of sessions ?? []) if (s.status === "active") await endSession(db, s.id, 0);
   const recs = (sessions ?? []).map((s) => s.recording_path).filter(Boolean) as string[];

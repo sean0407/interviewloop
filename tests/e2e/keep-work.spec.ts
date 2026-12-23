@@ -1,4 +1,5 @@
 // 使用者打好的內容與進行中的面試，不能因為送出失敗、離開或重新整理就不見
+import { auditLayout } from "./layout";
 import { expect, test } from "@playwright/test";
 import { admin, createJobWithBank, endLive, inject, signUp, startLive } from "./helpers";
 import { installFakeMedia } from "./audio";
@@ -30,7 +31,14 @@ test("新增職缺：送出失敗、離開再回來，填好的內容都還在�
   await page.reload();
   await kept();
 
+  // 斷線時送出：留在表單上，內容還在
   await page.getByLabel("職缺描述（JD）").fill(TECH.jd);
+  const offline = (r: import("@playwright/test").Route) => (r.request().method() === "POST" ? r.abort() : r.continue());
+  await page.route("**/app/jobs/new", offline);
+  await page.getByRole("button", { name: "建立職缺" }).click();
+  await expect(page.locator("main [role=alert]")).toContainText("連線中斷");
+  await expect(page.getByLabel("公司")).toHaveValue(TECH.company);
+  await page.unroute("**/app/jobs/new", offline);
   await page.getByRole("button", { name: "建立職缺" }).click();
   await expect(page).toHaveURL(/\/app\/jobs\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   // 草稿要等畫面接手後才會填回來，所以直接看暫存區，再等一下確認欄位仍是空的
@@ -127,6 +135,34 @@ test("改答案：斷線時換題、離開都不會弄丟；超過上限說清�
   const stored = async () => (await admin().from("questions").select("draft,key_points").eq("job_id", jobId).eq("text", first).single()).data!;
   await expect.poll(async () => (await stored()).draft).toBe(MINE); // 連線恢復後自己補存
 
+  // 沒存到的舊草稿不能蓋掉別處存的新版本，要讓使用者選
+  await page.route("**/app/**", offline);
+  await box.fill("這個分頁沒存到的版本");
+  await expect(answer.getByRole("alert")).toContainText("還沒儲存");
+  await admin().from("questions").update({ draft: "手機上存的新版本" }).eq("job_id", jobId).eq("text", first);
+  page.once("dialog", (d) => void d.accept());
+  await page.goto(`/app/jobs/${jobId}`);
+  await expect(page.getByTestId("other-version")).toContainText("這個分頁沒存到的版本");
+  await expect(box).toHaveValue("手機上存的新版本");
+  await box.focus();
+  await box.blur(); // 沒改東西的離開欄位，不能讓舊版本變成可以直接蓋掉
+  await page.unroute("**/app/**", offline);
+  await page.reload();
+  await expect(page.getByTestId("other-version")).toContainText("這個分頁沒存到的版本");
+  await expect(box).toHaveValue("手機上存的新版本");
+  for (const width of [320, 375]) {
+    await page.setViewportSize({ width, height: 667 });
+    if (width === 320) await page.getByTestId("question").first().getByRole("button").click(); // 手機先看到清單，點了才開答案
+    await expect(page.getByTestId("other-version")).toBeVisible();
+    expect(await auditLayout(page)).toEqual([]);
+    if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: `${process.env.LAYOUT_SHOTS}/other-version-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole("button", { name: "不用了" }).click();
+  await expect(page.getByTestId("other-version")).toHaveCount(0);
+  await box.fill(MINE);
+  await expect(page.getByTestId("save-state")).toHaveText("已儲存");
+
   // 還原成這次打開時的內容
   await page.reload();
   await box.fill("亂改一通");
@@ -172,6 +208,10 @@ test("登入頁只顯示自己的句子，網址帶來的文字不會出現；�
   await rec.click();
   await expect(page.getByTestId("settings-status")).toContainText("沒有存到");
   await expect(rec).toBeChecked(); // 實際還開著，畫面就要顯示開著
+  await rec.click();
+  await rec.click(); // 連按兩次、兩次都失敗
+  await expect(page.getByTestId("settings-status")).toContainText("沒有存到");
+  await expect(rec).toBeChecked();
 });
 
 test("結束面試按取消，「更多」還開著；確認刪除時焦點先在「取消」", async ({ page }) => {
@@ -193,4 +233,30 @@ test("結束面試按取消，「更多」還開著；確認刪除時焦點先�
   await expect(page.getByTestId("end-live")).toBeFocused();
   await page.getByTestId("more-panel").getByRole("button", { name: "關閉" }).click();
   await endLive(page);
+});
+
+test("網路剛斷就按結束面試：不會卡在「正在整理報告」，恢復後能再結束一次", async ({ page }) => {
+  await page.routeWebSocket(/:3101/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      if (typeof m === "string" && m.includes('"type":"end"')) return; // 送出去了，但其實沒到
+      server.send(m);
+    });
+  });
+  await installFakeMedia(page, { other: "room", self: "room" });
+  await signUp(page);
+  const jobId = await createJobWithBank(page, { ...TECH, key: "tech" });
+  const sid = await startLive(page, jobId);
+  await page.route("**/api/sessions/*/end", (r) => r.abort());
+  const end = async () => {
+    await page.getByTestId("open-more").click();
+    await page.getByTestId("end-live").click();
+    await page.locator('dialog[open] [data-testid="confirm-yes"]').last().click();
+  };
+  await end();
+  await expect(page.getByTestId("banner-notice")).toContainText("沒有結束成功", { timeout: 15_000 });
+  await expect(page.getByTestId("mute")).toHaveText("暫停"); // 收音接回來了
+  await page.unroute("**/api/sessions/*/end");
+  await end();
+  await expect(page).toHaveURL(new RegExp(`/app/sessions/${sid}`), { timeout: 20_000 });
 });

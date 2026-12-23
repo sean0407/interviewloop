@@ -1,8 +1,10 @@
 "use client";
 import { arrows } from "@/components/arrows";
+import { useRouter } from "next/navigation";
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { createJob } from "../actions";
 import { T } from "@/copy/zh";
+import { attempt } from "@/components/attempt";
 import { newJobDraft } from "@/lib/drafts";
 
 const MAX = 10 * 1024 * 1024;
@@ -10,7 +12,13 @@ type Mode = "upload" | "paste" | "existing";
 const MODE: Record<Mode, string> = { existing: "用上次的履歷", upload: "上傳檔案", paste: "貼上文字" };
 
 export function NewJobForm({ resumes, userId }: { resumes: { id: string; name: string }[]; userId: string }) {
-  const [state, action, pending] = useActionState(createJob, { error: null as string | null });
+  const [state, action, pending] = useActionState(
+    async (prev: { error: string | null; jobId?: string }, data: FormData) => attempt<{ error: string | null; jobId?: string }>(() => createJob(prev, data), "連線中斷，還沒建立。請確認網路後再按一次。"),
+    { error: null },
+  );
+  const router = useRouter();
+  const created = "jobId" in state ? state.jobId : undefined;
+  const busy = pending || !!created; // 建立好了、還在轉頁時也不能再送一次
   const [mode, setMode] = useState<Mode>(resumes.length ? "existing" : "upload");
   const [file, setFile] = useState<File | null>(null);
   const [over, setOver] = useState(false);
@@ -35,8 +43,10 @@ export function NewJobForm({ resumes, userId }: { resumes: { id: string; name: s
     return () => cancelAnimationFrame(id);
   }, [resumes.length, userId]);
   useEffect(() => {
-    if (state.error) newJobDraft.sent(false);
-  }, [state]);
+    if (!created) return;
+    newJobDraft.forget(userId);
+    router.push(`/app/jobs/${created}`);
+  }, [created, userId, router]);
   function remember() {
     const now = Object.fromEntries([...new FormData(form.current!)].filter((e): e is [string, string] => typeof e[1] === "string"));
     newJobDraft.write(userId, { ...newJobDraft.read(userId), ...now });
@@ -51,9 +61,8 @@ export function NewJobForm({ resumes, userId }: { resumes: { id: string; name: s
       onSubmit={(e) => {
         // 自己送出：用 form 的 action 屬性時，送出後瀏覽器會清空所有欄位，出錯就得全部重填
         e.preventDefault();
-        if (pending || tooBig) return;
+        if (busy || tooBig) return;
         const data = new FormData(e.currentTarget);
-        newJobDraft.sent(true);
         startTransition(() => action(data));
       }}
     >
@@ -141,10 +150,10 @@ export function NewJobForm({ resumes, userId }: { resumes: { id: string; name: s
 
       <div className="lg:col-span-2">
         {state.error && !pending && <p role="alert" className="note note-bad mb-4">{state.error}</p>}
-        <button className="btn btn-hi w-full sm:w-auto" disabled={pending || !!(tooBig && mode === "upload")} aria-busy={pending}>
-          {pending ? "正在讀履歷和職缺…" : "建立職缺"}
+        <button className="btn btn-hi w-full sm:w-auto" disabled={busy || !!(tooBig && mode === "upload")} aria-busy={busy}>
+          {busy ? "正在讀履歷和職缺…" : "建立職缺"}
         </button>
-        <span role="status" className="mt-3 block empty:hidden">{pending ? "需要一點時間，請留在這一頁。" : ""}</span>
+        <span role="status" className="mt-3 block empty:hidden">{busy ? "需要一點時間，請留在這一頁。" : ""}</span>
       </div>
     </form>
   );

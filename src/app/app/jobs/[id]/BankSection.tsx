@@ -9,7 +9,7 @@ import { attempt } from "@/components/attempt";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { CueView } from "@/components/CueView";
 import { cueFromAnswer } from "@/core/cue";
-import { answerDraft } from "@/lib/drafts";
+import { answerDraft, sameAnswer, type AnswerText } from "@/lib/drafts";
 import { addQuestion, deleteQuestion, updateQuestion } from "../actions";
 import { GenerateBankButton } from "./JobControls";
 
@@ -134,6 +134,7 @@ function Answer({ q, next, onOpen, onTouch }: { q: QuestionView; next: string | 
   const [points, setPoints] = useState(opened.points);
   const [save, setSave] = useState<"idle" | "dirty" | "saving" | "saved" | "error">("idle");
   const [err, setErr] = useState<string | null>(null);
+  const [other, setOther] = useState<AnswerText | null>(null); // 這個分頁沒存到的舊版本
   const [pending, start] = useTransition();
   const finalized = q.status === "finalized";
   const cue = cueFromAnswer(draft.trim(), lines(points));
@@ -160,7 +161,9 @@ function Answer({ q, next, onOpen, onTouch }: { q: QuestionView; next: string | 
     if (busy.current) await busy.current;
     const now = latest.current;
     if (now.draft === stored.current.draft && now.points === stored.current.points) {
-      answerDraft.saved(q.id, now);
+      answerDraft.settled(q.id, now);
+      setSave("idle");
+      setErr(null);
       return true;
     }
     const bad = problem(now);
@@ -186,7 +189,7 @@ function Answer({ q, next, onOpen, onTouch }: { q: QuestionView; next: string | 
   }
   function edit(patch: Partial<{ draft: string; points: string }>) {
     latest.current = { ...latest.current, ...patch };
-    answerDraft.write(q.id, latest.current); // 沒存成功就換題、離開或重新整理，回來時還在
+    answerDraft.write(q.id, latest.current, stored.current); // 沒存成功就換題、離開或重新整理，回來時還在
     onTouch();
     if (patch.draft != null) setDraft(patch.draft);
     if (patch.points != null) setPoints(patch.points);
@@ -205,7 +208,8 @@ function Answer({ q, next, onOpen, onTouch }: { q: QuestionView; next: string | 
   useEffect(() => {
     const kept = answerDraft.read(q.id);
     if (!kept) return;
-    const id = requestAnimationFrame(() => editRef.current(kept));
+    // 別的分頁或裝置已經存過新的版本時不能直接蓋掉，讓使用者自己選
+    const id = requestAnimationFrame(() => (sameAnswer(kept.base, stored.current) ? editRef.current({ draft: kept.draft, points: kept.points }) : sameAnswer(kept, stored.current) ? answerDraft.forget(q.id) : setOther({ draft: kept.draft, points: kept.points })));
     return () => cancelAnimationFrame(id);
   }, [q.id]);
   useEffect(() => {
@@ -231,6 +235,16 @@ function Answer({ q, next, onOpen, onTouch }: { q: QuestionView; next: string | 
         <p className="note mt-5">這題的答案草稿不在免費方案裡。</p>
       ) : (
         <>
+          {other && (
+            <div className="note mt-5" role="status" data-testid="other-version">
+              <p>這題在別的地方存過新的版本。這裡還有一份沒存到的：</p>
+              <p className="my-2 line-clamp-4 whitespace-pre-wrap">{other.draft || other.points}</p>
+              <div className="flex flex-wrap gap-4">
+                <button className="link" onClick={() => { edit(other); setOther(null); }}>改用這一份</button>
+                <button className="link" onClick={() => { answerDraft.forget(q.id); setOther(null); }}>不用了</button>
+              </div>
+            </div>
+          )}
           <label className="label mt-5" htmlFor={`d-${q.id}`}>你的答案</label>
           <textarea id={`d-${q.id}`} className="field text-lg [field-sizing:content] min-h-40" rows={5} maxLength={5000} value={draft} placeholder="用你平常講話的方式寫" onChange={(e) => edit({ draft: e.target.value })} onBlur={() => void flush()} />
           <label className="label mt-4" htmlFor={`p-${q.id}`}>重點（一行一個）</label>

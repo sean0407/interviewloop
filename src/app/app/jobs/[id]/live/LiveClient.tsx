@@ -1,5 +1,6 @@
 "use client";
 // 正式面試即時協助（網頁版）。流程：使用規範 → 設備測試（兩條聲音）→ 待命與提示 → 結束產生報告。
+import { attempt } from "@/components/attempt";
 import { arrows } from "@/components/arrows";
 import { sayError } from "@/core/say-error";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -27,6 +28,8 @@ type Phase = "rules" | "setup" | "starting" | "live" | "ending";
 type Tab = "cue" | "finalized" | "code" | "phone" | "transcript";
 type Place = "browser" | "app" | "phone";
 const SRC_KEY = "il-live-src"; // 這個分頁上次用的聲音來源，重新整理後接回同一場時沿用
+
+const END_WAIT_MS = 8000;
 
 export function LiveClient({
   job,
@@ -88,6 +91,7 @@ export function LiveClient({
   const [heard, setHeard] = useState({ other: false, self: false });
   const [capErr, setCapErr] = useState<{ other: string | null; self: string | null }>({ other: null, self: null });
   const [permAsked, setPermAsked] = useState(false);
+  const endTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [clearedCode, setClearedCode] = useState(-1); // 按過「換下一題」的程式題不再顯示
 
   useEffect(() => {
@@ -99,6 +103,7 @@ export function LiveClient({
     }, 300);
     return () => {
       clearInterval(iv);
+      if (endTimer.current) clearTimeout(endTimer.current);
       capOther.current?.stop();
       capSelf.current?.stop();
       rt.current?.close();
@@ -235,6 +240,7 @@ export function LiveClient({
           setProblemRead({ text: String(m.text), confidence: String(m.confidence ?? "") });
           break;
         case "ended": {
+          if (endTimer.current) clearTimeout(endTimer.current);
           setPhase("ending");
           const rec = recorder.current;
           recorder.current = null;
@@ -355,31 +361,42 @@ export function LiveClient({
     if (!sessionId) return;
     setMore(false);
     setPhase("ending");
-    const rec = recorder.current;
-    recorder.current = null;
-    await finishOwnRecording(rec, sessionId);
-    stopCapture();
-    if (!rt.current?.send({ type: "end" })) {
-      // 即時連線不通時走備援路徑
+    const wasMuted = muted;
+    setMuted(true); // 按下就停止收音；沒結束成功再接回來
+    const viaHttp = async () => {
       const r = await fetch(`/api/sessions/${sessionId}/end`, { method: "POST" }).catch(() => null);
       if (!r?.ok) {
+        setMuted(wasMuted);
         setPhase("live");
-        setCapErr((e) => ({ ...e, other: otherSrc.kind === "none" ? null : "收音已經停止。", self: selfSrc.kind === "none" ? null : "收音已經停止。" }));
         setNotice("沒有結束成功，請確認網路後再按一次「結束面試」。");
         return;
       }
       rt.current?.close();
+      const rec = recorder.current;
+      recorder.current = null;
+      await finishOwnRecording(rec, sessionId);
+      stopCapture();
       router.push(`/app/sessions/${sessionId}?from=live`);
-    }
+    };
+    // 網路剛斷時，連線要過一陣子才知道；等不到回覆就改走備援路徑，不會卡在「正在整理」
+    if (rt.current?.send({ type: "end" })) endTimer.current = setTimeout(() => void viaHttp(), END_WAIT_MS);
+    else await viaHttp();
   }
 
+  async function keep(patch: Parameters<typeof updateSettings>[0], undo: () => void) {
+    const r = await attempt(() => updateSettings(patch), "連線中斷。");
+    if (!r.error) return;
+    undo();
+    setNotice("這個設定沒有存到，請再選一次。");
+  }
   async function setMode(m: DisplayMode) {
+    const old = displayMode;
     setDisplayMode(m);
-    await updateSettings({ display_mode: m });
+    await keep({ display_mode: m }, () => setDisplayMode(old));
   }
   async function setZh(v: boolean) {
     setZhAssist(v);
-    await updateSettings({ zh_assist: v });
+    await keep({ zh_assist: v }, () => setZhAssist(!v));
   }
 
   const current = useMemo(() => cards.find((c) => c.id === currentId) ?? cards[cards.length - 1] ?? null, [cards, currentId]);

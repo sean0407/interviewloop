@@ -118,7 +118,7 @@ export function PromptCard({
           )}
         </div>
       )}
-      {card.source === "unavailable" && (
+      {card.source === "unavailable" && c.finalizedList && (
         <div className="mt-4" data-testid="card-unavailable">
           <FinalizedList items={c.finalizedList ?? []} />
         </div>

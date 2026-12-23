@@ -1,7 +1,7 @@
 "use client";
 import { arrows } from "@/components/arrows";
 import { attempt } from "@/components/attempt";
-import { useState, useSyncExternalStore, useTransition } from "react";
+import { useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { CueView } from "@/components/CueView";
 import { updateSettings } from "./actions";
 
@@ -19,17 +19,18 @@ const noopSub = () => () => {};
 export function SettingsForm({ initial }: { initial: S }) {
   const hydrated = useSyncExternalStore(noopSub, () => true, () => false);
   const [s, setS] = useState<S>(initial);
+  const saved = useRef(initial); // 伺服器確定存好的值
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
 
   function save(patch: Partial<S>) {
-    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, s[k as keyof S]])) as Partial<S>;
     setS((cur) => ({ ...cur, ...patch }));
     setMsg(null);
     start(async () => {
       const r = await attempt(() => updateSettings(patch), "連線中斷，請再試一次。");
       // 沒存成功就把畫面改回來：看起來關了錄音、實際還開著最糟
-      if (r.error) setS((cur) => ({ ...cur, ...before }));
+      if (!r.error) saved.current = { ...saved.current, ...patch };
+      else setS((cur) => ({ ...cur, ...Object.fromEntries(Object.keys(patch).map((k) => [k, saved.current[k as keyof S]])) }));
       setMsg(r.error ? { ok: false, text: `沒有存到：${r.error}` } : { ok: true, text: "已儲存" });
     });
   }

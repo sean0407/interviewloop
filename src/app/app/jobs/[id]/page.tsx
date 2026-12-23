@@ -5,7 +5,6 @@ import { createClient } from "@/lib/supabase/server";
 import { adminClient } from "@/server/admin";
 import { loadPlans } from "@/server/plans";
 import { LinkButton } from "@/components/Pending";
-import { ForgetDraft } from "@/components/ForgetDraft";
 import { T } from "@/copy/zh";
 import type { Fit, JdParsed, ResumeParsed } from "@/core/ai/schemas";
 import { BankSection, type QuestionView } from "./BankSection";
@@ -57,7 +56,6 @@ export default async function JobPage(props: PageProps<"/app/jobs/[id]">) {
 
   return (
     <main id="main" className="page">
-      <ForgetDraft />
       <header className="mb-12">
         <h1 className="title">
           {job.company}　{job.title}

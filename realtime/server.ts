@@ -114,6 +114,8 @@ class Room {
     for (const s of segs ?? []) this.engine.segments.push({ seq: s.seq, speaker: s.speaker, text: s.text, tMs: s.t_ms });
     for (const c of cards ?? [])
       this.engine.cards.push({ id: c.id, seq: c.seq, question: c.question, trigger: c.trigger, source: c.source, questionId: c.question_id, content: c.content, status: "complete", latencyFirstMs: c.latency_first_ms, latencyFullMs: c.latency_full_ms });
+    // 還在解的程式題也接回來，口頭追問才知道是哪一題
+    this.engine.codeProblem = this.engine.cards.filter((c) => c.content.code).at(-1)?.content.code?.problem ?? null;
     this.tick = setInterval(() => void this.onTick(), TICK_SEC * 1000);
   }
 
@@ -450,7 +452,7 @@ class Room {
 function viewerCard(c: Card): Card {
   const { matchedQuestion: _m, similarity: _s, full: _f, finalizedList: _l, error: _e, code, ...rest } = c.content;
   void [_m, _s, _f, _l, _e];
-  if (c.source === "unavailable") return { ...c, content: { firstLine: "提示暫時停了，請看電腦上的定稿答案。" } };
+  if (c.source === "unavailable") return { ...c, question: code ? "程式題" : c.question, content: { firstLine: "提示暫時停了，請看電腦上的定稿答案。" } };
   if (!code) return { ...c, content: rest };
   return { ...c, question: "程式題", content: { ...rest, code: { problem: "", hint: code.hint, solutions: {} } } };
 }
