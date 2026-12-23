@@ -1,4 +1,4 @@
-// 讀取一個目標職缺的完整上下文（履歷、JD、定稿答案、題庫），供模型與即時協助使用。
+// 讀取一個職缺的完整上下文（履歷、JD、定稿答案、題庫），供模型與即時協助使用。
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { JobContext } from "../core/ai/provider";
 import type { BankQuestion } from "../core/live/bank";
@@ -39,7 +39,7 @@ export type QuestionRow = {
 
 export async function loadJobContext(db: SupabaseClient, jobId: string, userId: string): Promise<{ job: JobRow; ctx: JobContext; bank: BankQuestion[] }> {
   const { data: job, error } = await db.from("jobs").select("*").eq("id", jobId).eq("user_id", userId).single();
-  if (error || !job) throw new Error("找不到這個目標職缺");
+  if (error || !job) throw new Error("找不到這個職缺");
   let resumeText = "";
   if (job.resume_id) {
     const { data: r } = await db.from("resumes").select("text").eq("id", job.resume_id).eq("user_id", userId).single();

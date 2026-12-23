@@ -1,63 +1,85 @@
 "use client";
+import { arrows } from "@/components/arrows";
+import { attempt } from "@/components/attempt";
 import { useState, useSyncExternalStore, useTransition } from "react";
+import { CueView } from "@/components/CueView";
 import { updateSettings } from "./actions";
 
 type S = { display_mode: "points" | "full"; zh_assist: boolean; save_own_audio: boolean };
+/** 選項改了，右邊的畫面跟著變：看得到差別就不用說明 */
+const SAMPLE = {
+  question: "Why are you interested in this role?",
+  line: "It matches what I did in my last job.",
+  points: ["Built the ordering system", "Cut load time by half"],
+  zh: "你為什麼對這個職位有興趣？",
+  full: "It matches what I did in my last job. I built the ordering system and cut its load time by half, and I want to do that at a larger scale.",
+};
 const noopSub = () => () => {};
 
 export function SettingsForm({ initial }: { initial: S }) {
   const hydrated = useSyncExternalStore(noopSub, () => true, () => false);
   const [s, setS] = useState<S>(initial);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
 
   function save(patch: Partial<S>) {
+    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, s[k as keyof S]])) as Partial<S>;
     setS((cur) => ({ ...cur, ...patch }));
     setMsg(null);
     start(async () => {
-      const r = await updateSettings(patch);
-      setMsg(r.error ? `儲存失敗：${r.error}` : "已儲存");
+      const r = await attempt(() => updateSettings(patch), "連線中斷，請再試一次。");
+      // 沒存成功就把畫面改回來：看起來關了錄音、實際還開著最糟
+      if (r.error) setS((cur) => ({ ...cur, ...before }));
+      setMsg(r.error ? { ok: false, text: `沒有存到：${r.error}` } : { ok: true, text: "已儲存" });
     });
   }
 
   return (
-    <form className="panel mt-6 space-y-6 p-5" data-testid="settings-form" data-ready={hydrated ? "1" : "0"} onSubmit={(e) => e.preventDefault()}>
-      <fieldset>
-        <legend className="serif text-lg font-bold">提示卡顯示方式</legend>
-        <p className="mt-1 text-sm text-muted">正式面試與模擬面試的協助視窗都會套用。</p>
-        <div className="mt-3 flex gap-3" role="radiogroup" aria-label="提示卡顯示方式">
-          {(
-            [
-              ["points", "重點"],
-              ["full", "完整答案"],
-            ] as const
-          ).map(([v, label]) => (
-            <label key={v} className={`btn !min-h-9 ${s.display_mode === v ? "btn-primary" : "btn-ghost"}`}>
-              <input type="radio" name="display_mode" className="sr-only" checked={s.display_mode === v} onChange={() => save({ display_mode: v })} />
-              {label}
-            </label>
-          ))}
+    <form className="mt-10 grid gap-x-12 gap-y-8 lg:grid-cols-2" data-testid="settings-form" data-ready={hydrated ? "1" : "0"} onSubmit={(e) => e.preventDefault()}>
+      <div className="space-y-7">
+        <h2 className="display text-2xl">面試時的提示</h2>
+        <div>
+          <span className="label">顯示多少</span>
+          <div className="flex gap-2" role="radiogroup" onKeyDown={arrows} aria-label="顯示多少">
+            {(
+              [
+                ["points", "重點"],
+                ["full", "完整答案"],
+              ] as const
+            ).map(([v, label]) => (
+              <button key={v} type="button" role="radio" aria-checked={s.display_mode === v} className="choice" onClick={() => save({ display_mode: v })}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
-      </fieldset>
-      <label className="flex items-start gap-3">
-        <input type="checkbox" className="mt-1 h-5 w-5" checked={s.zh_assist} onChange={(e) => save({ zh_assist: e.target.checked })} data-testid="zh-assist" />
-        <span>
-          <span className="font-semibold">英文面試顯示中文輔助</span>
-          <span className="block text-sm text-muted">英文提示下方附中文翻譯與術語對照。</span>
-        </span>
-      </label>
-      <label className="flex items-start gap-3">
-        <input type="checkbox" className="mt-1 h-5 w-5" checked={s.save_own_audio} onChange={(e) => save({ save_own_audio: e.target.checked })} data-testid="save-own-audio" />
-        <span>
-          <span className="font-semibold">保存我自己的錄音</span>
-          <span className="block text-sm text-muted">
-            預設關閉。開啟後只錄你自己的麥克風，可在檢討報告回放；只在對方的聲音是從分頁、螢幕分享或系統聲音擷取的場次才錄（對方來自麥克風類裝置或同處一室時不錄）；場次結束滿 30 天自動刪除，逐字稿與報告保留。對方的聲音不會另外被錄下或保存；但如果你用喇叭而不是耳機，麥克風仍可能收到一些喇叭裡的聲音（瀏覽器的回音消除無法完全去掉），建議戴耳機。
-          </span>
-        </span>
-      </label>
-      <p className="h-5 text-sm text-pine" role="status" data-testid="settings-status">
-        {pending ? "儲存中…" : msg}
-      </p>
+        <label className="flex min-h-11 items-center gap-3 font-bold">
+          <input type="checkbox" checked={s.zh_assist} onChange={(e) => save({ zh_assist: e.target.checked })} data-testid="zh-assist" />
+          英文面試附上問題的中文翻譯
+        </label>
+        <div>
+          <label className="flex min-h-11 items-center gap-3 font-bold">
+            <input type="checkbox" checked={s.save_own_audio} onChange={(e) => save({ save_own_audio: e.target.checked })} data-testid="save-own-audio" aria-describedby="rec-note" />
+            保存我自己的錄音
+          </label>
+          <p id="rec-note" className="mt-1 text-muted">
+            面試官的聲音不會另外錄下。請戴耳機：用喇叭時，麥克風仍可能收到面試官的聲音。30 天後自動刪除。
+          </p>
+          <details className="mt-1">
+            <summary className="link">什麼時候不會錄</summary>
+            <p className="mt-1">面試官的聲音是從麥克風收進來時（電話開擴音、在同一個房間），那一場不會保存錄音。</p>
+          </details>
+        </div>
+        <p className={`min-h-7 font-bold ${msg && !msg.ok ? "text-bad" : "text-good"}`} role="status" data-testid="settings-status">
+          {pending ? "儲存中…" : msg?.text}
+        </p>
+      </div>
+      <div className="night self-start p-6 sm:p-8" aria-hidden data-testid="settings-preview">
+        <p className="mb-4 text-sm text-dim">範例</p>
+        <CueView question={SAMPLE.question} firstLine={SAMPLE.line} points={SAMPLE.points} highlight small />
+        {s.zh_assist && <p className="mt-4">{SAMPLE.zh}</p>}
+        {s.display_mode === "full" && <p className="mt-4 leading-7">{SAMPLE.full}</p>}
+      </div>
     </form>
   );
 }

@@ -320,7 +320,8 @@ class Room {
             ws.send(JSON.stringify({ type: "problem_read", text, confidence: r.confidence }));
           } catch (err) {
             this.llm.add(usageFromError(err));
-            ws.send(JSON.stringify({ type: "notice", message: `讀取截圖失敗：${(err as Error).message}。可以改用貼上題目文字。` }));
+            console.error("讀取截圖失敗", (err as Error).message);
+            ws.send(JSON.stringify({ type: "notice", message: "這張截圖沒有讀成功。可以改用貼上題目文字。" }));
             return;
           }
         }
@@ -447,9 +448,9 @@ class Room {
  * 程式題只送考點與步驟（題目全文與完整程式碼只在電腦上）；比對資訊不送。
  */
 function viewerCard(c: Card): Card {
-  const { matchedQuestion: _m, similarity: _s, code, ...rest } = c.content;
-  void _m;
-  void _s;
+  const { matchedQuestion: _m, similarity: _s, full: _f, finalizedList: _l, error: _e, code, ...rest } = c.content;
+  void [_m, _s, _f, _l, _e];
+  if (c.source === "unavailable") return { ...c, content: { firstLine: "提示暫時停了，請看電腦上的定稿答案。" } };
   if (!code) return { ...c, content: rest };
   return { ...c, question: "程式題", content: { ...rest, code: { problem: "", hint: code.hint, solutions: {} } } };
 }

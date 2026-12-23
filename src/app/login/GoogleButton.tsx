@@ -10,10 +10,10 @@ export function GoogleButton({ next }: { next: string }) {
   if (desktop)
     return (
       <div data-testid="desktop-login">
-        <button type="button" className="btn btn-primary w-full" onClick={() => void desktop.openLogin()}>
+        <button type="button" className="btn w-full" onClick={() => void desktop.openLogin()}>
           在瀏覽器中登入
         </button>
-        <p className="mt-3 text-sm text-muted">會打開你的預設瀏覽器。登入完成後按「回到 InterviewLoop」，就會自動回到這個程式。</p>
+        <p className="mt-3">登入後，在瀏覽器按「回到 InterviewLoop」。</p>
       </div>
     );
   async function go() {
@@ -25,13 +25,13 @@ export function GoogleButton({ next }: { next: string }) {
       options: { redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}` },
     });
     if (error) {
-      setErr(/provider is not enabled|Unsupported provider/i.test(error.message) ? "Google 登入尚未設定（設定方式見 docs/SETUP-KEYS.md）。" : `無法開始 Google 登入：${error.message}`);
+      setErr(/provider is not enabled|Unsupported provider/i.test(error.message) ? "Google 登入還沒設定好，請告訴邀請你的人。" : "連不上 Google，請再按一次。");
       setBusy(false);
     }
   }
   return (
     <>
-      <button type="button" onClick={go} disabled={busy} className="btn btn-primary w-full" data-testid="google-login">
+      <button type="button" onClick={go} disabled={busy} aria-busy={busy} className="btn w-full" data-testid="google-login">
         <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden>
           <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
           <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
@@ -41,7 +41,7 @@ export function GoogleButton({ next }: { next: string }) {
         {busy ? "前往 Google…" : "使用 Google 登入"}
       </button>
       {err && (
-        <p role="alert" className="mt-3 text-sm text-rust">
+        <p role="alert" className="mt-3 text-bad">
           {err}
         </p>
       )}

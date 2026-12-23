@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   if (parsed.data.kind === "live") {
     const { data: prof } = await db.from("profiles").select("live_rules_accepted_at").eq("id", u.user.id).maybeSingle();
     if (!prof?.live_rules_accepted_at) {
-      return NextResponse.json({ error: "開始即時協助前，請先閱讀並同意使用規範。", reason: "rules" }, { status: 403 });
+      return NextResponse.json({ error: "開始面試前，請先閱讀並同意使用規範。", reason: "rules" }, { status: 403 });
     }
   }
   const stale = await endStaleSessions(db, u.user.id);

@@ -23,7 +23,7 @@ const MAX_CONFIG_CHARS = 4000;
 
 export async function startSession(db: SupabaseClient, req: StartRequest, now = new Date()): Promise<StartResult> {
   const { data: job } = await db.from("jobs").select("id,language").eq("id", req.jobId).eq("user_id", req.userId).maybeSingle();
-  if (!job) return { ok: false, reason: "not_found", message: "找不到這個目標職缺" };
+  if (!job) return { ok: false, reason: "not_found", message: "找不到這個職缺" };
   if (JSON.stringify(req.config ?? {}).length > MAX_CONFIG_CHARS) return { ok: false, reason: "bad_request", message: "場次設定太大" };
   // 先判斷額度：不能開新的一場時，進行中的那一場（例如另一個分頁）不受影響
   let d = await decideSession(db, req.userId, req.kind, now);

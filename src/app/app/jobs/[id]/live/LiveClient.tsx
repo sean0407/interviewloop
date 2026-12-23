@@ -1,10 +1,11 @@
 "use client";
 // 正式面試即時協助（網頁版）。流程：使用規範 → 設備測試（兩條聲音）→ 待命與提示 → 結束產生報告。
+import { arrows } from "@/components/arrows";
+import { sayError } from "@/core/say-error";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { T } from "@/copy/zh";
-import { BRAND } from "@/config/brand";
 import { createClient } from "@/lib/supabase/client";
 import { RealtimeClient, type ConnState } from "@/lib/realtime-client";
 import { OwnRecorder, finishOwnRecording } from "@/lib/own-recorder";
@@ -14,15 +15,18 @@ import type { Card, Segment } from "@/core/live/engine";
 import type { CodeLanguage } from "@/core/ai/schemas";
 import { acceptLiveRules, updateSettings } from "@/app/app/settings/actions";
 import { useDesktop } from "@/lib/desktop";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { Sheet } from "@/components/Sheet";
 import { CodePanel } from "./CodePanel";
 import { PhonePanel } from "./PhonePanel";
 
 type Job = { id: string; company: string; title: string; language: "zh" | "en" };
+export type LiveResume = { sessionId: string; startedAt: string };
 type Status = { stt: "ok" | "down"; ai: "ok" | "down"; paused: boolean; auto: boolean };
 type Phase = "rules" | "setup" | "starting" | "live" | "ending";
-type Tab = "cue" | "finalized" | "code" | "phone";
-
-export const HOTKEY_LABEL = "⌥ Q";
+type Tab = "cue" | "finalized" | "code" | "phone" | "transcript";
+type Place = "browser" | "app" | "phone";
+const SRC_KEY = "il-live-src"; // 這個分頁上次用的聲音來源，重新整理後接回同一場時沿用
 
 export function LiveClient({
   job,
@@ -30,12 +34,14 @@ export function LiveClient({
   remainingSeconds,
   initialSettings,
   rulesAccepted,
+  resume,
 }: {
   job: Job;
   finalizedCount: number;
   remainingSeconds: number;
   initialSettings: { displayMode: DisplayMode; zhAssist: boolean; saveOwnAudio: boolean };
   rulesAccepted: boolean;
+  resume: LiveResume | null;
 }) {
   const router = useRouter();
   const desktop = useDesktop();
@@ -57,7 +63,9 @@ export function LiveClient({
   const [muted, setMuted] = useState(false);
   const [typed, setTyped] = useState("");
   const [elapsed, setElapsed] = useState(0);
-  const [showSettings, setShowSettings] = useState(false);
+  const [more, setMore] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [place, setPlace] = useState<Place | null>(null);
   const [codeLang, setCodeLang] = useState<CodeLanguage>("python");
   const [problemRead, setProblemRead] = useState<{ text: string; confidence: string } | null>(null);
   const [finFilter, setFinFilter] = useState("");
@@ -80,10 +88,11 @@ export function LiveClient({
   const [heard, setHeard] = useState({ other: false, self: false });
   const [capErr, setCapErr] = useState<{ other: string | null; self: string | null }>({ other: null, self: null });
   const [permAsked, setPermAsked] = useState(false);
+  const [clearedCode, setClearedCode] = useState(-1); // 按過「換下一題」的程式題不再顯示
 
   useEffect(() => {
-    capOther.current = new ChannelCapture(0, null, (r) => onLevel("other", r), () => setCapErr((e) => ({ ...e, other: "分享已停止。請重新選擇對方聲音來源。" })));
-    capSelf.current = new ChannelCapture(1, null, (r) => onLevel("self", r));
+    capOther.current = new ChannelCapture(0, null, (r) => onLevel("other", r), () => setCapErr((e) => ({ ...e, other: "對方的聲音斷了：分享已經停止。" })));
+    capSelf.current = new ChannelCapture(1, null, (r) => onLevel("self", r), () => setCapErr((e) => ({ ...e, self: "你的麥克風斷了。" })));
     const iv = setInterval(() => {
       const now = Date.now();
       setHeard({ other: now - heardAt.current.other < 2500, self: now - heardAt.current.self < 2500 });
@@ -122,29 +131,33 @@ export function LiveClient({
       const def = list.find((d) => d.deviceId === "default") ?? list[0];
       if (def) await chooseSelf({ kind: "device", deviceId: def.deviceId });
     } catch (e) {
-      setError(e instanceof CaptureError ? e.message : "瀏覽器沒有麥克風權限。請在網址列左側的權限設定允許麥克風，然後重新整理。");
+      setError(e instanceof CaptureError ? e.message : "瀏覽器沒有麥克風權限。請在網址列左側允許麥克風，再按一次。");
     }
   }
 
+  const srcRef = useRef<{ other: CaptureSource; self: CaptureSource }>({ other: { kind: "none" }, self: { kind: "none" } });
   async function chooseOther(src: CaptureSource) {
+    srcRef.current.other = src;
     setOtherSrc(src);
     setCapErr((e) => ({ ...e, other: null }));
     heardAt.current.other = 0;
     try {
       await capOther.current!.start(src);
     } catch (e) {
-      setCapErr((x) => ({ ...x, other: (e as Error).message }));
+      setCapErr((x) => ({ ...x, other: sayError(e, "收不到這個來源，請換一個再試。") }));
+      srcRef.current.other = { kind: "none" };
       setOtherSrc({ kind: "none" });
     }
   }
   async function chooseSelf(src: CaptureSource) {
+    srcRef.current.self = src;
     setSelfSrc(src);
     setCapErr((e) => ({ ...e, self: null }));
     heardAt.current.self = 0;
     try {
       await capSelf.current!.start(src);
     } catch (e) {
-      setCapErr((x) => ({ ...x, self: (e as Error).message }));
+      setCapErr((x) => ({ ...x, self: sayError(e, "收不到這支麥克風，請換一支再試。") }));
       setSelfSrc({ kind: "none" });
     }
   }
@@ -174,6 +187,8 @@ export function LiveClient({
           newestCard.current = latest?.seq ?? 0;
           setFinalized((m.finalized as { question: string; answer: string }[]) ?? []);
           setStatus(m.status as Status);
+          if ((m.status as Status).stt === "down") setTyping(true);
+          if (!m.codeProblem) setClearedCode(cs.filter((c) => c.content.code).at(-1)?.seq ?? 0); // 接回時，已經換掉的程式題不再顯示
           if (m.testFaults) (window as unknown as { __il?: unknown }).__il = { send: (x: Record<string, unknown>) => rt.current?.send(x) };
           break;
         }
@@ -207,6 +222,7 @@ export function LiveClient({
           break;
         }
         case "status":
+          if (m.stt === "down") setTyping(true); // 聽不到時直接給輸入框
           setStatus({ stt: m.stt as Status["stt"], ai: m.ai as Status["ai"], paused: Boolean(m.paused), auto: Boolean(m.auto) });
           break;
         case "question_detected":
@@ -242,20 +258,25 @@ export function LiveClient({
     capSelf.current?.stop();
   }
 
-  async function start() {
+  async function start(back: LiveResume | null = null) {
     setError(null);
     setPhase("starting");
-    const res = await fetch("/api/sessions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jobId: job.id, kind: "live", language: job.language }) });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setPhase("setup");
-      setError(body.error ?? "無法開始");
-      if (res.status === 402) router.push(`/pricing?reason=${encodeURIComponent(body.reason ?? "")}`);
-      return;
+    let sid = back?.sessionId ?? "";
+    if (!back) {
+      const res = await fetch("/api/sessions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jobId: job.id, kind: "live", language: job.language }) }).catch(() => null);
+      const body = await res?.json().catch(() => ({}));
+      if (!res?.ok) {
+        setPhase("setup");
+        setError(body?.error ?? "連不上伺服器，請確認網路後再按一次。");
+        if (res?.status === 402) router.push(`/pricing?reason=${encodeURIComponent(body.reason ?? "")}`);
+        return;
+      }
+      sid = body.sessionId as string;
     }
-    const sid = body.sessionId as string;
+    sessionStorage.setItem(SRC_KEY, JSON.stringify(srcRef.current));
     setSessionId(sid);
-    startedAt.current = Date.now();
+    startedAt.current = back ? new Date(back.startedAt).getTime() : Date.now();
+    setElapsed(Math.max(0, Math.floor((Date.now() - startedAt.current) / 1000)));
     const supabase = createClient();
     const client = new RealtimeClient({
       hello: async () => {
@@ -272,11 +293,26 @@ export function LiveClient({
     client.connect();
     // 只錄自己的麥克風，且只在設定開啟、對方的聲音是從分頁／系統聲音另外擷取時。
     // 對方聲音來自麥克風類裝置（同一個房間、喇叭外放）或沒有擷取時，麥克風很可能同時收到對方，這場不錄。
-    if (ownAudioAllowed && capSelf.current?.stream) {
+    if (!back && ownAudioAllowed && capSelf.current?.stream) {
       const rec = new OwnRecorder();
       if (rec.start(capSelf.current.stream)) recorder.current = rec;
     }
     setPhase("live");
+  }
+
+  /** 重新整理或不小心關掉後接回同一場：先接回畫面，再把聲音接起來。聲音接不起來也不擋提示 */
+  async function goBack(back: LiveResume) {
+    let saved: { other: CaptureSource; self: CaptureSource } | null = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(SRC_KEY) ?? "null");
+    } catch {
+      saved = null;
+    }
+    // 分享分頁的聲音一定要在按下按鈕的當下開口要，所以排在連線前
+    const audio = Promise.all([chooseOther(saved?.other ?? { kind: "none" }), chooseSelf(saved?.self ?? { kind: "device" })]);
+    await start(back);
+    await audio;
+    if (!saved || saved.other.kind === "none") setCapErr((e) => ({ ...e, other: e.other ?? "還沒接上對方的聲音。" }));
   }
 
   useEffect(() => {
@@ -291,12 +327,14 @@ export function LiveClient({
     if (recorder.current) recorder.current.paused = muted;
   }, [muted]);
 
-  const send = (m: Record<string, unknown>) => {
-    if (!rt.current?.send(m)) setNotice("連線中斷中，這個動作稍後再試。");
+  const send = (m: Record<string, unknown>): boolean => {
+    const ok = rt.current?.send(m) ?? false;
+    if (!ok) setNotice("連線斷了，正在重新連線。連上後再按一次。");
+    return ok;
   };
 
   const manual = useCallback(() => {
-    if (!rt.current?.send({ type: "manual_trigger" })) setNotice("連線中斷中，請稍候或改用打字輸入。");
+    if (!rt.current?.send({ type: "manual_trigger" })) setNotice("連線斷了，正在重新連線。連上後再按一次。");
     else setDetecting(true);
   }, []);
 
@@ -315,7 +353,7 @@ export function LiveClient({
 
   async function end() {
     if (!sessionId) return;
-    if (!confirm("結束這場即時協助並產生檢討報告？")) return;
+    setMore(false);
     setPhase("ending");
     const rec = recorder.current;
     recorder.current = null;
@@ -323,7 +361,13 @@ export function LiveClient({
     stopCapture();
     if (!rt.current?.send({ type: "end" })) {
       // 即時連線不通時走備援路徑
-      await fetch(`/api/sessions/${sessionId}/end`, { method: "POST" });
+      const r = await fetch(`/api/sessions/${sessionId}/end`, { method: "POST" }).catch(() => null);
+      if (!r?.ok) {
+        setPhase("live");
+        setCapErr((e) => ({ ...e, other: otherSrc.kind === "none" ? null : "收音已經停止。", self: selfSrc.kind === "none" ? null : "收音已經停止。" }));
+        setNotice("沒有結束成功，請確認網路後再按一次「結束面試」。");
+        return;
+      }
       rt.current?.close();
       router.push(`/app/sessions/${sessionId}?from=live`);
     }
@@ -339,26 +383,28 @@ export function LiveClient({
   }
 
   const current = useMemo(() => cards.find((c) => c.id === currentId) ?? cards[cards.length - 1] ?? null, [cards, currentId]);
-  const codeCard = useMemo(() => [...cards].reverse().find((c) => c.source === "code") ?? null, [cards]);
+  const codeCard = useMemo(() => [...cards].reverse().find((c) => c.content.code && c.seq > clearedCode) ?? null, [cards, clearedCode]);
+
+  // 換題或換畫面時從頭看起，大字不會留在捲過去的地方（逐字稿自己會捲到最新）
+  const main = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (tab !== "transcript") main.current?.scrollTo(0, 0);
+  }, [current?.id, tab]);
 
   // ---------- 畫面 ----------
   if (phase === "rules")
     return (
       <Shell job={job}>
-        <div className="mx-auto max-w-2xl px-6 py-16">
-          <p className="folio !text-[#8b95a5]">Before you start</p>
-          <h1 className="serif mt-2 text-3xl font-bold text-[#fffaf0]">{T.liveRules.title}</h1>
-          <ol className="mt-8 space-y-4 text-lg leading-8 text-[#e9e4d8]" data-testid="live-rules">
+        <div className="gutter mx-auto w-full max-w-4xl py-10">
+          <h1 className="title">{T.liveRules.title}</h1>
+          <ul className="mt-6" data-testid="live-rules">
             {T.liveRules.items.map((t, i) => (
-              <li key={i} className="flex gap-4">
-                <span className="serif text-2xl font-bold text-src-draft">{i + 1}</span>
-                <span>{t}</span>
-              </li>
+              <li key={i} className="rule py-4 text-lg">{t}</li>
             ))}
-          </ol>
-          <div className="mt-10 flex flex-wrap gap-3">
+          </ul>
+          <div className="mt-6 flex flex-wrap items-center gap-3">
             <button
-              className="btn btn-brass"
+              className="btn btn-hi"
               onClick={async () => {
                 const r = await acceptLiveRules();
                 if (r.error) setError(r.error);
@@ -367,48 +413,51 @@ export function LiveClient({
             >
               {T.liveRules.accept}
             </button>
-            <Link href={`/app/jobs/${job.id}`} className="btn btn-ghost">返回</Link>
+            <Link href="/terms" className="link">看完整條款</Link>
           </div>
-          {error && <p className="mt-4 text-rust" role="alert">{error}</p>}
-          <p className="mt-8 text-sm text-[#8b95a5]">
-            完整內容見 <Link href="/terms" className="underline">服務條款</Link>。
-          </p>
+          {error && <p className="mt-4 text-bad" role="alert">{error}</p>}
         </div>
       </Shell>
     );
 
-  if (phase === "setup" || phase === "starting")
+  if (phase === "setup" || phase === "starting") {
+    const starting = phase === "starting";
     return (
       <Shell job={job}>
-        <div className="mx-auto max-w-4xl px-6 py-10">
-          <p className="folio !text-[#8b95a5]">Device check</p>
-          <h1 className="serif mt-2 text-3xl font-bold text-[#fffaf0]">設備測試</h1>
-          <p className="mt-2 text-[#a9b1bd]">
-            確認「聽得到對方」與「聽得到你」兩條聲音。設備測試不計入用量。這個職缺有 <b className="text-[#fffaf0]">{finalizedCount}</b> 題定稿答案，會優先用在提示裡。
-          </p>
+        <div className="gutter mx-auto w-full max-w-5xl py-8">
+          {resume && (
+            <section className="mb-10 bg-hi p-5 text-ink sm:p-8" data-testid="live-resume">
+              <h2 className="display text-2xl">面試還在進行</h2>
+              <p className="mt-1">剛才的提示和逐字稿都還在。</p>
+              <button className="btn mt-4" disabled={starting} aria-busy={starting} onClick={() => void goBack(resume)} data-testid="resume-live">
+                {starting ? "接回中…" : "回到這一場"}
+              </button>
+            </section>
+          )}
+          <h1 className="title">{resume ? "或開始新的一場" : "先試聲音"}</h1>
           {!permAsked ? (
-            <div className="panel mt-8 p-6">
-              <p className="text-[#e9e4d8]">先允許瀏覽器使用麥克風，才能列出你的音訊裝置。</p>
-              <button className="btn btn-brass mt-4" onClick={askPermission} data-testid="grant-mic">允許麥克風並開始測試</button>
-            </div>
+            <button className="btn btn-hi mt-6" onClick={askPermission} data-testid="grant-mic">允許麥克風，開始測試</button>
           ) : (
-            <div className="mt-8 grid gap-5 md:grid-cols-2">
-              <ChannelBox
-                testId="channel-other"
-                title="聽得到對方"
-                hint={
-                  desktop
-                    ? "Mac 版：選「電腦播放的聲音」即可擷取任何會議軟體的聲音（第一次需要在系統設定允許「螢幕與系統錄音」）。電話面試：選一個麥克風收喇叭的聲音。"
-                    : "面試在瀏覽器分頁（Meet、Zoom 網頁版、Teams 網頁版）：選「分享分頁或螢幕的聲音」，分享面試的分頁並勾選「分享分頁音訊」。桌面版會議軟體在 Windows：分享整個螢幕並勾選系統音訊；在 Mac 請用 Mac 版程式。電話面試：選一個麥克風收喇叭的聲音。"
-                }
-                level={levels.other}
-                ok={otherOk}
-                err={capErr.other}
-                fix="還沒聽到對方的聲音：請讓對方（或測試影片）說話；確認分享時有勾選音訊、會議軟體的音量沒有靜音。"
-              >
+            <div className="mt-6 grid gap-x-10 gap-y-8 md:grid-cols-2">
+              <ChannelBox testId="channel-other" title="對方的聲音" level={levels.other} ok={otherOk} err={capErr.other} fix="請對方說句話，或播一段影片試試。">
+                <div className="flex flex-wrap gap-2" role="radiogroup" onKeyDown={arrows} aria-label="在哪裡面試">
+                  {(
+                    [
+                      ["browser", "瀏覽器"],
+                      ["app", "會議軟體"],
+                      ["phone", "電話"],
+                    ] as [Place, string][]
+                  ).map(([k, label]) => (
+                    <button key={k} type="button" role="radio" aria-checked={place === k} className="choice flex-1" onClick={() => setPlace(k)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {place && <PlaceGuide place={place} desktop={!!desktop} onShare={() => void chooseOther({ kind: "tab" })} />}
+                <label className="label mt-4" htmlFor="src-other">對方聲音來源</label>
                 <select
+                  id="src-other"
                   className="field"
-                  aria-label="對方聲音來源"
                   value={otherSrc.kind === "device" ? `device:${otherSrc.deviceId}` : otherSrc.kind}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -417,27 +466,20 @@ export function LiveClient({
                     else void chooseOther({ kind: "device", deviceId: v.slice(7) });
                   }}
                 >
-                  <option value="none">不擷取（只用打字或快捷鍵）</option>
-                  <option value="tab">{desktop ? "電腦播放的聲音（系統聲音）" : "分享分頁或螢幕的聲音"}</option>
+                  <option value="none">不收對方的聲音</option>
+                  <option value="tab">{desktop ? "電腦播放的聲音" : "分享分頁或螢幕的聲音"}</option>
                   {inputs.map((d) => (
                     <option key={d.deviceId} value={`device:${d.deviceId}`}>
-                      音訊輸入：{d.label || "未命名裝置"}
+                      {d.label || "未命名裝置"}
                     </option>
                   ))}
                 </select>
               </ChannelBox>
-              <ChannelBox
-                testId="channel-self"
-                title="聽得到你"
-                hint="選你說話用的麥克風。戴耳機最好，避免麥克風收到對方的聲音。"
-                level={levels.self}
-                ok={selfOk}
-                err={capErr.self}
-                fix="還沒聽到你的聲音：請對著麥克風說一句話；檢查系統的麥克風是否靜音或選錯裝置。"
-              >
+              <ChannelBox testId="channel-self" title="你的聲音" level={levels.self} ok={selfOk} err={capErr.self} fix="對著麥克風說句話試試。">
+                <label className="label" htmlFor="src-self">你的麥克風</label>
                 <select
+                  id="src-self"
                   className="field"
-                  aria-label="你的麥克風"
                   value={selfSrc.kind === "device" ? `device:${selfSrc.deviceId}` : "none"}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -455,204 +497,273 @@ export function LiveClient({
               </ChannelBox>
             </div>
           )}
-          {permAsked && otherSrc.kind === "none" && selfSrc.kind !== "none" && (
-            <p className="mt-4 text-sm text-src-draft">沒有擷取對方的聲音：只能用打字或快捷鍵觸發提示。</p>
-          )}
-          {permAsked && selfSrc.kind === "none" && otherSrc.kind !== "none" && (
-            <p className="mt-4 text-sm text-src-draft">沒有使用麥克風：系統無法分辨你說的話，報告裡不會有你的回答。</p>
-          )}
-          {permAsked && initialSettings.saveOwnAudio && selfSrc.kind !== "none" && otherSrc.kind !== "tab" && (
-            <p className="mt-4 text-sm text-src-draft" data-testid="own-audio-skipped">
-              你開啟了「保存我自己的錄音」，但對方的聲音不是從{desktop ? "系統聲音" : "分頁或螢幕分享"}擷取：麥克風可能同時錄到對方，所以這場不會保存錄音。
-            </p>
-          )}
-          {error && (
-            <p className="mt-4 text-rust" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="mt-8 flex flex-wrap items-center gap-4">
-            <button className="btn btn-brass" disabled={!canStart || phase === "starting"} onClick={start} data-testid="start-live">
-              {phase === "starting" ? "開始中…" : "兩條聲音都確認了，進入待命"}
-            </button>
-            <span className="text-sm text-[#8b95a5]">剩餘即時協助：{Math.floor(remainingSeconds / 60)} 分鐘。進行中的場次不會因額度用完被中斷，單場上限 90 分鐘。</span>
+          <div className="mt-6 space-y-2 empty:hidden">
+            {permAsked && otherSrc.kind === "none" && selfSrc.kind !== "none" && <p className="note">沒有收對方的聲音：面試時要自己打字輸入問題。</p>}
+            {permAsked && selfSrc.kind === "none" && otherSrc.kind !== "none" && <p className="note">沒有使用麥克風：報告裡不會有你的回答。</p>}
+            {permAsked && initialSettings.saveOwnAudio && selfSrc.kind !== "none" && otherSrc.kind !== "tab" && (
+              <p className="note" data-testid="own-audio-skipped">麥克風可能同時錄到對方，所以這場不會保存錄音。</p>
+            )}
+            {error && <p className="note note-bad" role="alert">{error}</p>}
           </div>
+          {permAsked && (
+            <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
+              <button className={`btn ${resume ? "btn-line" : "btn-hi"}`} disabled={!canStart || starting} aria-busy={starting} onClick={() => void start()} data-testid="start-live">
+                {starting ? "開始中…" : "開始面試"}
+              </button>
+              <span className="text-dim">
+                還可以用 {Math.max(0, Math.floor(remainingSeconds / 60))} 分鐘，已定稿 {finalizedCount} 題
+              </span>
+            </div>
+          )}
         </div>
       </Shell>
     );
+  }
 
   const remaining = remainingSeconds - elapsed;
+  const hearing = (otherSrc.kind !== "none" && !capErr.other) || (selfSrc.kind !== "none" && !capErr.self);
+  const heardLast = partial.other || (current ? "" : (segments.filter((x) => x.speaker === "other").at(-1)?.text ?? ""));
+  const show = (t: Tab) => {
+    setTab(t);
+    setMore(false);
+  };
   return (
     <Shell job={job} live>
-      {/* 狀態列 */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-night-3 px-5 py-3 text-sm" data-testid="status-bar">
-        <ConnBadge conn={conn} />
-        <Badge ok={status.stt === "ok"} testId="stt-status" okText="語音辨識正常" badText="語音辨識中斷" />
-        <Badge ok={status.ai === "ok"} testId="ai-status" okText="提示服務正常" badText="提示服務中斷" />
-        <span className="font-mono text-[#a9b1bd]" data-testid="elapsed">{fmt(elapsed)}</span>
-        <span className={`text-xs ${remaining < 0 ? "text-src-knowledge" : "text-[#8b95a5]"}`}>{remaining >= 0 ? `額度剩 ${Math.floor(remaining / 60)} 分` : "已超出額度，本場繼續、超出部分記為欠額"}</span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button className={`btn !min-h-8 !px-3 text-xs ${muted ? "btn-brass" : "btn-ghost"}`} onClick={() => setMuted((v) => !v)} aria-pressed={muted} data-testid="mute">
-            {muted ? "已暫停收音" : "暫停收音"}
-          </button>
-          <button className="btn btn-ghost !min-h-8 !px-3 text-xs" onClick={() => send({ type: "auto", auto: !status.auto })} aria-pressed={!status.auto} data-testid="auto-toggle">
-            {status.auto ? "自動提示" : "手動提示"}
-          </button>
-          <button className={`btn !min-h-8 !px-3 text-xs ${status.paused ? "btn-brass" : "btn-ghost"}`} onClick={() => send({ type: "pause", paused: !status.paused })} aria-pressed={status.paused} data-testid="pause">
-            {status.paused ? "已暫停提示" : "暫停提示"}
-          </button>
-          <div className={showSettings ? "contents sm:relative sm:block" : "sm:relative"}>
-            <button className="btn btn-ghost !min-h-8 !px-3 text-xs" onClick={() => setShowSettings((v) => !v)} aria-expanded={showSettings} data-testid="open-settings">
-              設定
-            </button>
-            {showSettings && (
-              <div className="panel order-last w-full p-4 text-sm sm:absolute sm:right-0 sm:z-10 sm:mt-2 sm:w-72" data-testid="settings-panel">
-                <p className="label !text-[#a9b1bd]">提示顯示方式</p>
-                <div className="flex gap-2" role="radiogroup" aria-label="提示顯示方式">
-                  {(["points", "full"] as const).map((m) => (
-                    <button key={m} role="radio" aria-checked={displayMode === m} className={`btn !min-h-9 flex-1 text-sm ${displayMode === m ? "btn-brass" : "btn-ghost"}`} onClick={() => void setMode(m)}>
-                      {m === "points" ? "重點" : "完整答案"}
-                    </button>
-                  ))}
-                </div>
-                <label className="mt-4 flex items-center gap-2">
-                  <input type="checkbox" checked={zhAssist} onChange={(e) => void setZh(e.target.checked)} />
-                  英文面試顯示中文翻譯與關鍵詞註解
-                </label>
-              </div>
-            )}
-          </div>
-          <button className="btn btn-danger !min-h-8 !px-3 text-xs" onClick={end} disabled={phase === "ending"} data-testid="end-live">
-            {phase === "ending" ? "產生報告中…" : "結束並產生報告"}
-          </button>
-        </div>
+      <div className="gutter flex items-center gap-2 py-2" data-testid="status-bar" data-stt={status.stt} data-ai={status.ai}>
+        <p className="min-w-0 flex-1" data-testid="conn-status" data-state={conn.state}>
+          <span className="font-bold">{conn.state === "open" ? (muted ? "已暫停" : status.stt === "down" ? "聽不到" : hearing ? "收音中" : "沒有收音") : conn.state === "ended" ? "已結束" : "連線中"}</span>{" "}
+          <span className="tabular-nums text-dim" data-testid="elapsed">{fmt(elapsed)}</span>
+        </p>
+        <button className={`btn btn-sm ${muted ? "btn-hi" : "btn-line"}`} onClick={() => setMuted((v) => !v)} data-testid="mute">
+          {muted ? "繼續" : "暫停"}
+        </button>
+        <button className="btn btn-line btn-sm" onClick={() => setMore(true)} aria-haspopup="dialog" data-testid="open-more">
+          更多
+        </button>
       </div>
 
-      {/* 降級與連線提示 */}
-      <div className="space-y-2 px-5 pt-3">
+      <div className="gutter space-y-2 empty:hidden">
         {conn.state === "reconnecting" && (
-          <Banner tone="warn" testId="banner-reconnect">
-            連線中斷，正在自動重新連線（第 {conn.attempt} 次）。重連後逐字稿會自動接續。
+          <Banner testId="banner-reconnect">連線斷了，正在重新連線。逐字稿會自動接上。</Banner>
+        )}
+        {status.stt === "down" && <Banner bad testId="banner-stt">語音辨識暫時中斷。把面試官的問題打在下面，一樣會有提示。</Banner>}
+        {capErr.other && status.stt !== "down" && (
+          <Banner bad testId="banner-audio">
+            {capErr.other}{" "}
+            <button className="link" onClick={() => void chooseOther(place === "phone" ? { kind: "device" } : { kind: "tab" })}>重新接上</button>
           </Banner>
         )}
-        {status.stt === "down" && (
-          <Banner tone="bad" testId="banner-stt">
-            語音辨識暫時中斷。請直接在下方輸入面試官的問題，一樣會產生提示。
-            <button className="ml-3 underline" onClick={() => typedRef.current?.focus()}>
-              去輸入
-            </button>
+        {capErr.self && status.stt !== "down" && (
+          <Banner bad testId="banner-mic">
+            {capErr.self}{" "}
+            <button className="link" onClick={() => void chooseSelf({ kind: "device" })}>重新接上麥克風</button>
           </Banner>
         )}
         {status.ai === "down" && (
-          <Banner tone="bad" testId="banner-ai">
-            提示服務暫時無法使用。你可以直接瀏覽這個職缺的定稿答案。
-            <button className="ml-3 underline" onClick={() => setTab("finalized")} data-testid="open-finalized">
-              打開定稿答案
-            </button>
+          <Banner bad testId="banner-ai">
+            提示暫時停了，你的定稿答案還能用。{" "}
+            {tab !== "finalized" && (
+              <button className="link" onClick={() => show("finalized")} data-testid="open-finalized">
+                看定稿答案
+              </button>
+            )}
           </Banner>
         )}
         {notice && (
-          <Banner tone="info" testId="banner-notice">
-            {notice}
-            <button className="ml-3 underline" onClick={() => setNotice(null)}>
-              知道了
-            </button>
+          <Banner testId="banner-notice">
+            {notice}{" "}
+            <button className="link" onClick={() => setNotice(null)}>知道了</button>
           </Banner>
         )}
       </div>
 
-      {/* 手機：整頁一起捲動、輸入列貼在底部；電腦：左右兩欄各自捲動 */}
-      <div className="flex flex-1 flex-col lg:grid lg:min-h-0 lg:grid-cols-[1fr_380px]">
-        <section className="flex flex-col px-5 pb-4 lg:min-h-0">
-          <nav className="mt-3 flex flex-wrap gap-x-1 border-b border-night-3 text-sm" role="tablist">
-            {(
-              [
-                ["cue", "提示"],
-                ["finalized", `定稿答案（${finalized.length}）`],
-                ["code", "程式題"],
-                ["phone", "手機第二螢幕"],
-              ] as [Tab, string][]
-            ).map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 sm:px-4 ${tab === k ? "border-src-draft text-[#fffaf0]" : "border-transparent text-[#8b95a5] hover:text-[#e9e4d8]"}`}>
-                {label}
-              </button>
-            ))}
-          </nav>
-          <div className="py-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-            {tab === "cue" &&
-              (current ? (
-                <>
-                  <PromptCard key={current.id} card={current} mode={displayMode} zhAssist={zhAssist} onSolution={(id, l) => send({ type: "code_solution", cardId: id, language: l })} codeLanguage={codeLang} />
-                  {cards.length > 1 && (
-                    <div className="mt-10 border-t border-night-3 pt-4">
-                      <p className="mb-2 text-xs tracking-wider text-[#6b7585]">本場先前的提示</p>
-                      <ol className="space-y-1 text-sm" data-testid="card-history">
-                        {[...cards].reverse().map((c) => (
-                          <li key={c.id}>
-                            <button className={`text-left hover:text-[#fffaf0] ${c.id === current.id ? "text-[#fffaf0]" : "text-[#8b95a5]"}`} onClick={() => setCurrentId(c.id)}>
-                              <span className={`src-${c.source} mr-2`}>●</span>
-                              {c.question}
-                            </button>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="py-16 text-center" data-testid="standby">
-                  <span className="live-dot dot bg-src-finalized" />
-                  <p className="serif mt-4 text-2xl text-[#e9e4d8]">待命中</p>
-                  <p className="mt-2 text-[#8b95a5]">{detecting ? "偵測到問題，提示產生中…" : "面試官問完問題後，提示會出現在這裡。"}</p>
-                </div>
-              ))}
-            {tab === "finalized" && (
-              <div data-testid="finalized-tab">
-                <input className="field" placeholder="搜尋定稿答案" value={finFilter} onChange={(e) => setFinFilter(e.target.value)} aria-label="搜尋定稿答案" />
-                <FinalizedList items={finalized} filter={finFilter} />
-              </div>
+      {tab !== "cue" && (
+        <div className="gutter pt-1">
+          <button className="link" onClick={() => show("cue")}>回到提示</button>
+        </div>
+      )}
+      <div ref={main} className="gutter min-h-0 flex-1 overflow-y-auto py-4" data-testid="live-main">
+        {tab === "cue" && (
+          <>
+            {/* 太長時省略前面，看得到最新的字 */}
+            <p className="min-h-7 truncate text-left text-dim [direction:rtl]" data-testid="heard" aria-hidden>
+              <bdi dir="ltr">{heardLast}</bdi>
+            </p>
+            {current ? (
+              <>
+                <PromptCard key={current.id} card={current} mode={displayMode} zhAssist={zhAssist} onSolution={(id, l) => send({ type: "code_solution", cardId: id, language: l })} codeLanguage={codeLang} />
+                {cards.length > 1 && (
+                  <details className="group rule mt-10">
+                    <summary className="flex min-h-14 items-center font-bold">前面問過的（{cards.length}）<span aria-hidden className="display ml-auto pl-4 text-2xl transition-transform group-open:rotate-45">＋</span></summary>
+                    <ol className="pb-4" data-testid="card-history">
+                      {[...cards].reverse().map((c) => (
+                        <li key={c.id}>
+                          <button className={`flex min-h-11 w-full items-center py-1 text-left ${c.id === current.id ? "font-bold" : "text-dim"}`} aria-current={c.id === current.id ? "true" : undefined} onClick={() => setCurrentId(c.id)}>
+                            <span className="line-clamp-2">{c.question}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                )}
+              </>
+            ) : (
+              <p className="cue mt-2" data-testid="standby">{detecting ? "聽到問題了…" : "等面試官問問題"}</p>
             )}
-            {tab === "code" && (
-              <CodePanel
-                language={codeLang}
-                onLanguage={setCodeLang}
-                problemRead={problemRead}
-                card={codeCard}
-                displayMode={displayMode}
-                onSubmit={(p) => send({ type: "code_problem", ...p, language: codeLang })}
-                onSolution={(id, l) => send({ type: "code_solution", cardId: id, language: l })}
-                onClear={() => send({ type: "code_clear" })}
-              />
-            )}
-            {tab === "phone" && sessionId && <PhonePanel sessionId={sessionId} />}
+          </>
+        )}
+        {tab === "finalized" && (
+          <div data-testid="finalized-tab">
+            <h2 className="title">你的定稿答案</h2>
+            <input className="field mt-4 max-w-xl" type="search" placeholder="找題目或答案" value={finFilter} onChange={(e) => setFinFilter(e.target.value)} aria-label="搜尋定稿答案" />
+            <FinalizedList items={finalized} filter={finFilter} />
           </div>
-          {/* 打字輸入與手動觸發 */}
-          <form
-            className="sticky bottom-0 -mx-5 flex flex-wrap gap-2 border-t border-night-3 bg-night px-5 py-3 lg:static lg:mx-0 lg:flex-nowrap lg:px-0 lg:pb-0 lg:pt-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const t = typed.trim();
-              if (!t) return;
-              send({ type: "typed_question", text: t });
-              setTyped("");
-              setDetecting(true);
+        )}
+        {tab === "code" && (
+          <CodePanel
+            language={codeLang}
+            onLanguage={setCodeLang}
+            problemRead={problemRead}
+            card={codeCard}
+            displayMode={displayMode}
+            onSubmit={(p) => send({ type: "code_problem", ...p, language: codeLang })}
+            onSolution={(id, l) => send({ type: "code_solution", cardId: id, language: l })}
+            onClear={() => {
+              if (!send({ type: "code_clear" })) return;
+              setClearedCode(cards.filter((c) => c.content.code).at(-1)?.seq ?? 0);
+              setProblemRead(null);
+            }}
+          />
+        )}
+        {tab === "phone" && sessionId && <PhonePanel sessionId={sessionId} />}
+        <div className={tab === "transcript" ? "" : "hidden"}>
+          <h2 className="title">逐字稿</h2>
+          <Transcript segments={segments} partial={partial} shown={tab === "transcript"} />
+        </div>
+      </div>
+
+      {typing ? (
+        <form
+          className="gutter flex gap-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const t = typed.trim();
+            if (!t) return;
+            if (!send({ type: "typed_question", text: t })) return; // 沒送出去就留在框裡
+            setTyped("");
+            setDetecting(true);
+          }}
+        >
+          <input ref={typedRef} className="field min-w-0 flex-1" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="面試官問了什麼？" aria-label="輸入問題" data-testid="typed-question" />
+          <button className="btn btn-hi shrink-0" type="submit">提示</button>
+          <button className="btn btn-line shrink-0" type="button" onClick={() => setTyping(false)}>收起</button>
+        </form>
+      ) : (
+        <div className="gutter flex justify-center gap-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2">
+          <button type="button" className="btn btn-hi max-w-[26rem] flex-1" onClick={manual} data-testid="manual-trigger">
+            提示這一題
+            <kbd className="hidden border-2 border-current px-1.5 text-sm lg:inline">{isMac() ? "⌥Q" : "Alt+Q"}</kbd>
+          </button>
+          <button
+            type="button"
+            className="btn btn-line shrink-0"
+            data-testid="open-typing"
+            onClick={() => {
+              setTyping(true);
+              requestAnimationFrame(() => typedRef.current?.focus());
             }}
           >
-            <input ref={typedRef} className="field min-w-0 flex-1 basis-40 text-base" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="偵測錯了或聽不清楚？直接輸入面試官的問題，按 Enter" aria-label="輸入問題" data-testid="typed-question" />
-            <button className="btn btn-ghost shrink-0" type="submit">送出</button>
-            <button type="button" className="btn btn-brass w-full shrink-0 lg:w-auto" onClick={manual} data-testid="manual-trigger" title={`快捷鍵 ${HOTKEY_LABEL}（Windows：Alt+Q）`}>
-              提示這一題 <kbd className="ml-2 rounded border border-current px-1 font-mono text-xs">{HOTKEY_LABEL}</kbd>
-            </button>
-          </form>
-        </section>
+            打字
+          </button>
+        </div>
+      )}
 
-        <aside className="flex flex-col border-t border-night-3 lg:min-h-0 lg:border-l lg:border-t-0">
-          <p className="border-b border-night-3 px-5 py-3 text-xs tracking-wider text-[#6b7585]">即時逐字稿・對方的聲音不會被保存</p>
-          <Transcript segments={segments} partial={partial} />
-        </aside>
-      </div>
+      <Sheet open={more} onClose={() => setMore(false)} label="更多" testId="more-panel">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Pick label="什麼時候提示" value={status.auto ? "auto" : "manual"} options={[["auto", "聽到就提示"], ["manual", "我按才提示"]]} onPick={(v) => send({ type: "auto", auto: v === "auto" })} />
+          <Pick label="顯示多少" value={displayMode} options={[["points", "重點"], ["full", "完整答案"]]} onPick={(v) => void setMode(v as DisplayMode)} />
+        </div>
+        {job.language === "en" && (
+          <label className="mt-3 flex min-h-11 items-center gap-3 font-bold">
+            <input type="checkbox" checked={zhAssist} onChange={(e) => void setZh(e.target.checked)} />
+            顯示中文翻譯
+          </label>
+        )}
+        <div className="mt-4 grid sm:grid-cols-2 sm:gap-x-6">
+          {(
+            [
+              ["finalized", `看定稿答案（${finalized.length}）`],
+              ["code", "程式題"],
+              ["phone", "接上手機"],
+              ["transcript", "看逐字稿"],
+            ] as [Tab, string][]
+          ).map(([k, label]) => (
+            <button key={k} className="line" onClick={() => show(k)}>{label}</button>
+          ))}
+        </div>
+        <p className="mt-3 text-muted">{remaining >= 0 ? `還可以用 ${Math.floor(remaining / 60)} 分鐘。` : "時間用完了，這場不會中斷。"}</p>
+        <ConfirmButton
+          className="btn btn-danger mt-3 w-full"
+          title="結束面試？"
+          detail="會停止收音，並產生這場的報告。"
+          yes="結束，看報告"
+          disabled={phase === "ending"}
+          testId="end-live"
+          onConfirm={end}
+        >
+          結束面試
+        </ConfirmButton>
+      </Sheet>
+      {phase === "ending" && (
+        <div className="night absolute inset-0 z-10 grid place-content-center p-6" role="status">
+          <p className="title">正在整理報告…</p>
+        </div>
+      )}
     </Shell>
   );
+}
+
+function Pick({ label, value, options, onPick }: { label: string; value: string; options: [string, string][]; onPick: (v: string) => void }) {
+  return (
+    <div>
+      <p className="label">{label}</p>
+      <div className="flex gap-2" role="radiogroup" onKeyDown={arrows} aria-label={label}>
+        {options.map(([k, text]) => (
+          <button key={k} type="button" role="radio" aria-checked={value === k} data-testid={`pick-${k}`} className="choice flex-1 !px-2" onClick={() => onPick(k)}>
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 依面試的地方，只講要做的那一步 */
+function PlaceGuide({ place, desktop, onShare }: { place: Place; desktop: boolean; onShare: () => void }) {
+  if (place === "phone") return <p className="mt-3">開擴音，再從下面選一支離喇叭最近的麥克風。</p>;
+  if (desktop)
+    return (
+      <div className="mt-3">
+        <button className="btn btn-hi" type="button" onClick={onShare}>收電腦播放的聲音</button>
+        <p className="mt-2 text-dim">第一次要在系統設定允許「螢幕與系統錄音」。</p>
+      </div>
+    );
+  if (place === "app" && isMac())
+    return (
+      <p className="mt-3">
+        Mac 的瀏覽器收不到會議軟體的聲音。改用瀏覽器開會議，或安裝 <Link href="/download" className="underline underline-offset-4">Mac 版</Link>。
+      </p>
+    );
+  return (
+    <div className="mt-3">
+      <button className="btn btn-hi" type="button" onClick={onShare}>{place === "browser" ? "選擇面試的分頁" : "分享整個螢幕"}</button>
+      <p className="mt-2 text-dim">{place === "browser" ? "記得打開「同時分享分頁音訊」。" : "記得打開「同時分享系統音訊」。"}</p>
+    </div>
+  );
+}
+
+function isMac() {
+  return typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 }
 
 function mergeSegs(prev: Segment[], add: Segment[]): Segment[] {
@@ -675,96 +786,70 @@ function Shell({ job, live, children }: { job: Job; live?: boolean; children: Re
   const hydrated = useSyncExternalStore(noopSub, () => true, () => false);
   return (
     <div className="night fixed inset-0 z-40 flex flex-col overflow-hidden" data-testid="live-shell" data-fullscreen data-ready={hydrated ? "1" : "0"}>
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-night-3 px-5 py-3">
-        <Link href={`/app/jobs/${job.id}`} className="serif text-lg font-bold text-[#fffaf0]" onClick={(e) => live && !confirm("離開頁面會中斷提示（場次會在 5 分鐘內等你重新連線），確定？") && e.preventDefault()}>
-          {BRAND.name}
-        </Link>
-        <span className="line-clamp-2 min-w-0 flex-1 basis-40 text-sm text-[#a9b1bd]">
-          {job.company}・{job.title}・{T.language[job.language]}面試
-        </span>
-        <span className="text-xs text-[#6b7585] sm:ml-auto">一般視窗，不會對螢幕分享隱藏</span>
-      </header>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{children}</div>
+      {live && <h1 className="sr-only">{`${job.company} ${job.title}面試`}</h1>}
+      {!live && (
+        <header className="gutter flex items-center gap-4 py-2">
+          <Link href={`/app/jobs/${job.id}`} className="link">離開</Link>
+          <span className="line-clamp-1 min-w-0 flex-1 text-right text-dim">
+            {job.company}　{job.title}
+          </span>
+        </header>
+      )}
+      <div className={`relative flex min-h-0 flex-1 flex-col ${live ? "" : "overflow-y-auto"}`}>{children}</div>
     </div>
   );
 }
 
-function ChannelBox({ title, hint, level, ok, err, fix, children, testId }: { title: string; hint: string; level: number; ok: boolean | null; err: string | null; fix: string; children: React.ReactNode; testId: string }) {
+function ChannelBox({ title, level, ok, err, fix, children, testId }: { title: string; level: number; ok: boolean | null; err: string | null; fix: string; children: React.ReactNode; testId: string }) {
   return (
-    <div className="panel p-5" data-testid={testId} data-ok={ok == null ? "unused" : ok ? "yes" : "no"}>
-      <div className="flex items-center justify-between">
-        <h2 className="serif text-xl font-bold text-[#fffaf0]">{title}</h2>
-        <span className={`text-sm font-bold ${ok == null ? "text-[#8b95a5]" : ok ? "text-src-finalized" : "text-src-draft"}`} data-testid={`${testId}-state`}>
-          {ok == null ? "未使用" : ok ? "通過：收得到聲音" : "還沒聽到聲音"}
+    <section className="flex flex-col" data-testid={testId} data-ok={ok == null ? "unused" : ok ? "yes" : "no"}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+        <h2 className="display text-2xl">{title}</h2>
+        <span className={`font-bold ${ok ? "text-good" : "text-dim"}`} role="status" data-testid={`${testId}-state`}>
+          {ok == null ? "沒有使用" : ok ? "聽得到" : "還沒聽到"}
         </span>
       </div>
-      <div className="mt-4">{children}</div>
-      <div className="meter mt-4" aria-hidden>
-        <span style={{ width: `${levelPct(level)}%` }} />
+      <div className="meter mb-4 mt-3" aria-hidden>
+        <span style={{ transform: `scaleX(${levelPct(level) / 100})` }} />
       </div>
-      {err && <p className="mt-3 text-sm text-rust" role="alert">{err}</p>}
-      {ok === false && !err && <p className="mt-3 text-sm text-src-draft">{fix}</p>}
-      <p className="mt-3 text-xs leading-5 text-[#8b95a5]">{hint}</p>
-    </div>
+      {children}
+      {err && <p className="mt-3 text-bad" role="alert">{err}</p>}
+      {ok === false && !err && <p className="mt-3">{fix}</p>}
+    </section>
   );
 }
 
-function ConnBadge({ conn }: { conn: { state: ConnState; attempt: number } }) {
-  const map: Record<ConnState, [string, string]> = {
-    connecting: ["連線中", "bg-src-draft"],
-    open: ["已連線", "bg-src-finalized live-dot"],
-    reconnecting: ["重新連線中", "bg-src-knowledge"],
-    ended: ["已結束", "bg-[#6b7585]"],
-  };
-  const [label, cls] = map[conn.state];
+function Banner({ bad, children, testId }: { bad?: boolean; children: React.ReactNode; testId: string }) {
   return (
-    <span className="flex items-center gap-2" data-testid="conn-status" data-state={conn.state}>
-      <span className={`dot ${cls}`} />
-      {label}
-    </span>
-  );
-}
-
-function Badge({ ok, okText, badText, testId }: { ok: boolean; okText: string; badText: string; testId: string }) {
-  return (
-    <span className={`flex items-center gap-2 ${ok ? "text-[#a9b1bd]" : "font-bold text-src-knowledge"}`} data-testid={testId} data-ok={ok ? "yes" : "no"}>
-      <span className={`dot ${ok ? "bg-src-finalized" : "bg-src-knowledge"}`} />
-      {ok ? okText : badText}
-    </span>
-  );
-}
-
-function Banner({ tone, children, testId }: { tone: "warn" | "bad" | "info"; children: React.ReactNode; testId: string }) {
-  const cls = tone === "bad" ? "border-src-knowledge/60 bg-src-knowledge/10 text-[#f6d5cb]" : tone === "warn" ? "border-src-draft/60 bg-src-draft/10 text-[#f1e1b8]" : "border-night-3 bg-night-2 text-[#e9e4d8]";
-  return (
-    <div className={`rounded border px-4 py-2 text-sm ${cls}`} role="status" data-testid={testId}>
+    <div className={`note ${bad ? "note-bad" : ""}`} role="status" data-testid={testId}>
       {children}
     </div>
   );
 }
 
-function Transcript({ segments, partial }: { segments: Segment[]; partial: { other: string; self: string } }) {
-  const ref = useRef<HTMLOListElement>(null);
+function Transcript({ segments, partial, shown }: { segments: Segment[]; partial: { other: string; self: string }; shown: boolean }) {
+  const end = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    ref.current?.scrollTo({ top: ref.current.scrollHeight });
-  }, [segments, partial]);
+    if (shown) end.current?.scrollIntoView({ block: "end" });
+  }, [segments, partial, shown]);
   return (
-    <ol ref={ref} className="max-h-72 space-y-3 overflow-y-auto px-5 py-4 text-sm leading-6 lg:max-h-none lg:min-h-0 lg:flex-1" data-testid="transcript">
+    <ol className="mt-4 max-w-3xl space-y-3 text-lg" data-testid="transcript">
+      {segments.length === 0 && <li className="text-dim">還沒有內容。</li>}
       {segments.map((s) => (
-        <li key={s.seq} data-speaker={s.speaker} data-seq={s.seq} className="flex gap-3">
-          <span className={`w-8 shrink-0 text-xs font-bold ${s.speaker === "other" ? "text-src-generated" : "text-[#8b95a5]"}`}>{s.speaker === "other" ? "對方" : "我"}</span>
-          <span className={s.speaker === "other" ? "text-[#fffaf0]" : "text-[#a9b1bd]"}>{s.text}</span>
+        <li key={s.seq} data-speaker={s.speaker} data-seq={s.seq} className={`flex gap-4 ${s.speaker === "other" ? "" : "text-dim"}`}>
+          <b className="w-10 shrink-0">{s.speaker === "other" ? "對方" : "你"}</b>
+          <span className="min-w-0">{s.text}</span>
         </li>
       ))}
       {(["other", "self"] as const).map((sp) =>
         partial[sp] ? (
-          <li key={`p-${sp}`} className="flex gap-3 opacity-60">
-            <span className="w-8 shrink-0 text-xs">{sp === "other" ? "對方" : "我"}</span>
-            <span>{partial[sp]}</span>
+          <li key={`p-${sp}`} className="flex gap-4 text-dim">
+            <b className="w-10 shrink-0">{sp === "other" ? "對方" : "你"}</b>
+            <span className="min-w-0">{partial[sp]}</span>
           </li>
         ) : null,
       )}
-      {segments.length === 0 && <li className="text-[#6b7585]">還沒有逐字稿。</li>}
+      <li ref={end} aria-hidden />
     </ol>
   );
 }

@@ -26,33 +26,37 @@ export function PhonePanel({ sessionId }: { sessionId: string }) {
     setErr(null);
     const r = await fetch(`/api/sessions/${sessionId}/pair`, { method: "POST" });
     const b = await r.json().catch(() => ({}));
-    if (!r.ok) return setErr(b.error ?? "無法產生配對碼");
+    if (!r.ok) return setErr(b.error ?? "沒有產生成功，請再按一次。");
+    setLeft(Math.floor((new Date(b.expiresAt).getTime() - Date.now()) / 1000));
     setCode(b);
-    setQr(await QRCode.toDataURL(`${origin}/m?c=${b.code}`, { margin: 1, width: 240, color: { dark: "#0d1117", light: "#fffaf0" } }));
+    setQr(await QRCode.toDataURL(`${origin}/m?c=${b.code}`, { margin: 1, width: 440, color: { dark: "#0b0b0b", light: "#ffffff" } }));
   }
 
   const isLocal = /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])/.test(origin);
+  const alive = code && left > 0;
   return (
-    <div className="max-w-xl" data-testid="phone-panel">
-      <p className="text-[#e9e4d8]">用手機掃描 QR code，或在手機打開 <b>{origin}/m</b> 輸入配對碼。手機不需要登入，提示卡會與電腦同步。</p>
-      {isLocal && <p className="mt-2 text-sm text-src-draft">你目前用 localhost 開啟，手機連不到。請改用電腦的區網位址（例如 http://192.168.x.x:3100）開啟這一頁再產生配對碼。</p>}
-      <button className="btn btn-brass mt-4" onClick={create} data-testid="create-pair">
-        {code ? "重新產生配對碼" : "產生配對碼"}
-      </button>
-      {err && <p className="mt-3 text-rust" role="alert">{err}</p>}
-      {code && (
-        <div className="mt-6 flex flex-wrap items-center gap-6">
+    <div data-testid="phone-panel">
+      <h2 className="title">接上手機</h2>
+      {isLocal && <p className="note mt-4">你用 localhost 開啟，手機連不到。請改用這台電腦的區網網址再開一次。</p>}
+      {alive ? (
+        <div className="mt-6 flex flex-wrap items-center gap-8">
           {/* eslint-disable-next-line @next/next/no-img-element -- QR code 是 data URL，不需要圖片最佳化 */}
-          {qr && <img src={qr} alt="手機配對 QR code" width={200} height={200} className="rounded" />}
+          {qr && <img src={qr} alt="手機配對 QR code" width={220} height={220} />}
           <div>
-            <p className="text-xs tracking-wider text-[#8b95a5]">配對碼</p>
-            <p className="font-mono text-4xl font-bold tracking-[0.3em] text-[#fffaf0]" data-testid="pair-code">
+            <p className="text-lg">用手機相機掃描</p>
+            <p className="mt-4 text-dim">或在手機打開 {origin}/m，輸入</p>
+            <p className="display text-5xl tabular-nums tracking-widest" data-testid="pair-code">
               {code.code}
             </p>
-            <p className="mt-2 text-sm text-[#a9b1bd]">{left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} 後失效・只能用一次` : "已過期，請重新產生"}</p>
+            <p className="mt-2 tabular-nums text-dim">{`${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`} 後失效</p>
           </div>
         </div>
+      ) : (
+        <button className="btn btn-hi mt-6" onClick={create} data-testid="create-pair">
+          {code ? "過期了，再產生一次" : "產生配對碼"}
+        </button>
       )}
+      {err && <p className="mt-3 text-bad" role="alert">{err}</p>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // 完成條件 3、4：網頁版即時協助（以預錄音訊與腳本化的逐字稿事件驅動）與降級
 import { expect, test, type Page } from "@playwright/test";
-import { admin, createJobWithBank, fault, finalizeQuestion, inject, signUp, startLive } from "./helpers";
+import { admin, confirm, createJobWithBank, endLive, fault, finalizeQuestion, inject, openView, signUp, startLive } from "./helpers";
 import { accessToken, hostSocket } from "./ws";
 import { installFakeMedia } from "./audio";
 import { TECH } from "../fixtures/personas";
@@ -21,7 +21,6 @@ async function setup(page: Page) {
 const lastCard = (page: Page) => page.getByTestId("prompt-card").first();
 
 test("即時協助：設備測試 → 待命 → 定稿命中 → 當場生成 → 追問帶上下文 → 自己講話不觸發 → 快捷鍵 → 顯示方式 → 報告 → 加入題庫", async ({ page }) => {
-  page.on("dialog", (d) => void d.accept());
   const { userId, jobId } = await setup(page);
 
   // 首次使用顯示使用規範
@@ -43,7 +42,7 @@ test("即時協助：設備測試 → 待命 → 定稿命中 → 當場生成 �
   await expect(lastCard(page)).toHaveAttribute("data-status", "complete");
   const src = await lastCard(page).getAttribute("data-source");
   expect(["generated", "knowledge"]).toContain(src);
-  await expect(lastCard(page).getByTestId("card-source")).toHaveText(src === "generated" ? "依履歷生成" : "一般知識");
+  await expect(lastCard(page).getByTestId("card-source")).toHaveText(src === "generated" ? "依履歷現場產生" : "一般知識，不是你的經歷");
 
   // 3. 追問：提示帶上前一題的上下文
   await inject(page, "other", "那你剛剛說的這個做法，具體會遇到什麼瓶頸？");
@@ -58,38 +57,41 @@ test("即時協助：設備測試 → 待命 → 定稿命中 → 當場生成 �
   await expect(page.getByTestId("card-history").locator("li")).toHaveCount(before);
 
   // 5. 手動模式＋快捷鍵觸發
-  await page.getByTestId("auto-toggle").click();
-  await expect(page.getByTestId("auto-toggle")).toHaveText("手動提示");
+  await page.getByTestId("open-more").click();
+  await page.getByTestId("pick-manual").click();
+  await expect(page.getByTestId("pick-manual")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
   await inject(page, "other", "你在星河雲端科技最常用哪一種資料庫？");
   await page.waitForTimeout(1200);
   await expect(page.getByTestId("card-history").locator("li")).toHaveCount(before); // 手動模式不自動出卡
   await page.keyboard.press("Alt+KeyQ");
   await expect(lastCard(page).getByTestId("card-question")).toContainText("哪一種資料庫");
   await expect(lastCard(page)).toContainText("手動觸發");
-  await page.getByTestId("auto-toggle").click();
-  await expect(page.getByTestId("auto-toggle")).toHaveText("自動提示");
+  await page.getByTestId("open-more").click();
+  await page.getByTestId("pick-auto").click();
+  await expect(page.getByTestId("pick-auto")).toHaveAttribute("aria-checked", "true");
 
   // 6. 設定切換「完整答案」與「重點」都生效（並寫入個人設定）
-  await page.getByTestId("open-settings").click();
-  await page.getByTestId("settings-panel").getByRole("radio", { name: "完整答案" }).click();
+  await page.getByTestId("more-panel").getByRole("radio", { name: "完整答案" }).click();
   await expect(lastCard(page)).toHaveAttribute("data-mode", "full");
   await expect(lastCard(page).getByTestId("card-full")).toBeVisible();
-  await expect(lastCard(page).getByRole("button", { name: "展開完整示範回答" })).toHaveCount(0);
+  await expect(lastCard(page).getByRole("button", { name: "看完整答案" })).toHaveCount(0);
   await expect.poll(async () => (await admin().from("profiles").select("settings").eq("id", userId).single()).data!.settings.display_mode).toBe("full");
-  await page.getByTestId("settings-panel").getByRole("radio", { name: "重點" }).click();
+  await page.getByTestId("more-panel").getByRole("radio", { name: "重點" }).click();
   await expect(lastCard(page)).toHaveAttribute("data-mode", "points");
   await expect(lastCard(page).getByTestId("card-full")).toHaveCount(0);
   await expect(lastCard(page).getByTestId("card-points")).toBeVisible();
-  await lastCard(page).getByRole("button", { name: "展開完整示範回答" }).click();
+  await page.keyboard.press("Escape");
+  await lastCard(page).getByRole("button", { name: "看完整答案" }).click();
   await expect(lastCard(page).getByTestId("card-full")).toBeVisible();
   await expect.poll(async () => (await admin().from("profiles").select("settings").eq("id", userId).single()).data!.settings.display_mode).toBe("points");
-  await page.getByTestId("open-settings").click();
 
   // 自己的回答（給報告用）
   await inject(page, "self", "我在星河雲端科技負責訂單系統，把平均回應時間從 800ms 降到 250ms。");
 
   // 7. 結束 → 正式面試檢討報告 → 把被問到的題目加入題庫
-  await page.getByTestId("end-live").click();
+  await page.getByTestId("open-more").click();
+  await confirm(page, "end-live");
   await expect(page).toHaveURL(new RegExp(`/app/sessions/${sessionId}`), { timeout: 20_000 });
   await expect(page.getByTestId("report-ready")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("session-kind")).toHaveText("正式面試");
@@ -111,13 +113,12 @@ test("即時協助：設備測試 → 待命 → 定稿命中 → 當場生成 �
 });
 
 test("降級：語音辨識失效可打字、模型失效可瀏覽定稿答案、斷線自動重連且逐字稿接續", async ({ page }) => {
-  page.on("dialog", (d) => void d.accept());
   const { jobId } = await setup(page);
   await startLive(page, jobId);
 
   // 語音辨識失效：畫面明確顯示，打字輸入問題仍有提示
   await fault(page, "stt", true);
-  await expect(page.getByTestId("stt-status")).toHaveAttribute("data-ok", "no");
+  await expect(page.getByTestId("status-bar")).toHaveAttribute("data-stt", "down");
   await expect(page.getByTestId("banner-stt")).toContainText("語音辨識暫時中斷");
   await page.getByTestId("typed-question").fill("你為什麼想離開目前的工作？");
   await page.getByTestId("typed-question").press("Enter");
@@ -125,11 +126,11 @@ test("降級：語音辨識失效可打字、模型失效可瀏覽定稿答案�
   await expect(lastCard(page)).toContainText("打字輸入");
   await expect(lastCard(page)).toHaveAttribute("data-status", "complete");
   await fault(page, "stt", false);
-  await expect(page.getByTestId("stt-status")).toHaveAttribute("data-ok", "yes");
+  await expect(page.getByTestId("status-bar")).toHaveAttribute("data-stt", "ok");
 
   // 模型服務失效：顯示定稿答案清單，也可打開「定稿答案」分頁瀏覽
   await fault(page, "ai", true);
-  await expect(page.getByTestId("ai-status")).toHaveAttribute("data-ok", "no");
+  await expect(page.getByTestId("status-bar")).toHaveAttribute("data-ai", "down");
   await inject(page, "other", "說說你最近讀的一本技術書？");
   await expect(lastCard(page)).toHaveAttribute("data-source", "unavailable");
   await expect(lastCard(page).getByTestId("finalized-list")).toContainText(INTRO);
@@ -139,7 +140,7 @@ test("降級：語音辨識失效可打字、模型失效可瀏覽定稿答案�
   await inject(page, "other", INTRO);
   await expect(lastCard(page)).toHaveAttribute("data-source", "finalized");
   await fault(page, "ai", false);
-  await expect(page.getByTestId("ai-status")).toHaveAttribute("data-ok", "yes");
+  await expect(page.getByTestId("status-bar")).toHaveAttribute("data-ai", "ok");
 
   // 斷線：自動重連，逐字稿接續（不重複、不遺漏）
   await inject(page, "other", "斷線前的第一句話。");
@@ -156,20 +157,20 @@ test("降級：語音辨識失效可打字、模型失效可瀏覽定稿答案�
   expect(new Set(seqs).size).toBe(seqs.length);
   expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
 
-  await page.getByTestId("end-live").click();
-  await expect(page).toHaveURL(/\/app\/sessions\//, { timeout: 20_000 });
+  await endLive(page);
 });
 
 test("逐句串流：完整卡產生完之前就能看到第一行；舊題目更新時不搶走新題目的畫面；手機同步", async ({ page, browser }) => {
-  page.on("dialog", (d) => void d.accept());
   const { jobId } = await setup(page);
   await startLive(page, jobId);
-  await page.getByRole("tab", { name: "手機第二螢幕" }).click();
+  await openView(page, "接上手機");
   await page.getByTestId("create-pair").click();
   const code = (await page.getByTestId("pair-code").textContent())!.trim();
   const phone = await (await browser.newContext({ viewport: { width: 375, height: 667 } })).newPage();
   await phone.goto(`/m?c=${code}`);
   await expect(phone.getByTestId("phone-standby")).toBeVisible();
+
+  await page.getByRole("button", { name: "回到提示" }).click();
 
   // 記錄電腦與手機畫面上出現過的題目與狀態
   for (const p of [page, phone])

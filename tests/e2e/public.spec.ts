@@ -1,12 +1,13 @@
 // 公開頁面：方案頁（未登入）、服務條款與隱私權政策（標明未經律師審閱）、Mac 版下載頁
 import { expect, test } from "@playwright/test";
 
-test("未登入可看方案頁，「我要付費」需先登入", async ({ page }) => {
+test("未登入可看免費說明：寫明能用多少，不出現價格或付費按鈕", async ({ page }) => {
   await page.goto("/pricing");
-  await expect(page.getByTestId("plan-card")).toHaveCount(4);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("目前免費");
+  await expect(page.getByTestId("trial")).toContainText("30 分鐘");
   await expect(page.getByTestId("current-plan")).toHaveCount(0);
-  await expect(page.getByTestId("waitlist-btn")).toHaveCount(0);
-  await expect(page.locator('[data-testid="plan-card"][data-plan="sprint14"]').getByRole("link", { name: "登入後登記" })).toHaveAttribute("href", "/login?next=%2Fpricing");
+  await expect(page.getByTestId("pricing-page")).not.toContainText(/NT\$|付費方案/);
+  await expect(page.getByRole("link", { name: "用邀請碼開始" })).toHaveAttribute("href", "/login");
 });
 
 test("服務條款與隱私權政策：已起草並標明未經律師審閱，涵蓋使用規範、聲音保存與第三方服務", async ({ page }) => {

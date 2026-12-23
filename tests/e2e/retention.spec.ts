@@ -1,6 +1,6 @@
 // 完成條件 12：刪除與保存
 import { expect, test, type Page } from "@playwright/test";
-import { admin, createJobWithBank, endLive, inject, signUp, startLive, writeTemp } from "./helpers";
+import { admin, confirm, createJobWithBank, endLive, inject, signUp, startLive, writeTemp } from "./helpers";
 import { installFakeMedia } from "./audio";
 import { TECH } from "../fixtures/personas";
 
@@ -19,7 +19,6 @@ const listRecordings = async (userId: string) => (await admin().storage.from("re
 test("自己的錄音預設不保存；開啟後只存自己的錄音；滿 30 天由排程刪除，逐字稿與報告保留；可刪除單場", async ({ page }) => {
   test.setTimeout(150_000);
   await installFakeMedia(page, { other: "speech", self: "room" });
-  page.on("dialog", (d) => void d.accept());
   const { userId } = await signUp(page);
   const jobId = await createJobWithBank(page, { ...TECH, key: "tech" });
 
@@ -82,7 +81,7 @@ test("自己的錄音預設不保存；開啟後只存自己的錄音；滿 30 �
 
   // 刪除單場：逐字稿、提示卡、報告與錄音檔一併刪除
   await page.goto(`/app/sessions/${sid3}`);
-  await page.getByTestId("delete-session").click();
+  await confirm(page, "delete-session");
   await expect(page).toHaveURL(new RegExp(`/app/jobs/${jobId}$`));
   expect((await admin().from("sessions").select("id").eq("id", sid3)).data).toHaveLength(0);
   expect((await admin().from("transcript_segments").select("id").eq("session_id", sid3)).data).toHaveLength(0);
@@ -90,10 +89,9 @@ test("自己的錄音預設不保存；開啟後只存自己的錄音；滿 30 �
   expect(await listRecordings(userId)).toHaveLength(0);
 });
 
-test("刪除整個目標職缺：題庫、場次、逐字稿、報告、錄音與履歷檔一併刪除", async ({ page }) => {
+test("刪除整個職缺：題目、場次、逐字稿、報告、錄音與履歷檔一併刪除", async ({ page }) => {
   test.setTimeout(120_000);
   await installFakeMedia(page, { other: "speech", self: "room" });
-  page.on("dialog", (d) => void d.accept());
   const { userId } = await signUp(page);
   // 以上傳檔案的方式建立職缺，讓儲存桶裡有履歷檔
   await page.goto("/app/jobs/new");
@@ -102,7 +100,7 @@ test("刪除整個目標職缺：題庫、場次、逐字稿、報告、錄音�
   await page.getByLabel("職務類別").selectOption("tech");
   await page.getByLabel("履歷檔案").setInputFiles(writeTemp("resume.txt", TECH.resume));
   await page.getByLabel("職缺描述（JD）").fill(TECH.jd);
-  await page.getByRole("button", { name: "建立並解析" }).click();
+  await page.getByRole("button", { name: "建立職缺" }).click();
   await expect(page).toHaveURL(/\/app\/jobs\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   const jobId = page.url().split("/").pop()!;
   await page.getByTestId("generate-bank").click();
@@ -112,6 +110,24 @@ test("刪除整個目標職缺：題庫、場次、逐字稿、報告、錄音�
   expect(resume!.file_path).toBeTruthy();
   expect((await admin().storage.from("resumes").list(userId)).data!.length).toBe(1);
 
+  // 履歷資料列使用者自己改得到：把路徑改成別人的檔案，刪除職缺也不能刪到那個檔案
+  const other = `someone-else-${Date.now()}`;
+  await admin().storage.from("resumes").upload(`${other}/resume.txt`, Buffer.from(TECH.resume), { contentType: "text/plain" });
+  await page.goto("/app/jobs/new");
+  await page.getByLabel("公司").fill("另一家公司");
+  await page.getByLabel("職稱").fill(TECH.title);
+  await page.getByRole("radio", { name: "貼上文字" }).click();
+  await page.getByLabel("履歷文字").fill(TECH.resume);
+  await page.getByLabel("職缺描述（JD）").fill(TECH.jd);
+  await page.getByRole("button", { name: "建立職缺" }).click();
+  await expect(page).toHaveURL(/\/app\/jobs\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+  const { data: job2 } = await admin().from("jobs").select("resume_id").eq("id", page.url().split("/").pop()!).single();
+  await admin().from("resumes").update({ file_path: `${other}/resume.txt` }).eq("id", job2!.resume_id);
+  await confirm(page, "delete-job");
+  await expect(page).toHaveURL(/\/app\?deleted=1$/, { timeout: 20_000 });
+  expect((await admin().storage.from("resumes").list(other)).data).toHaveLength(1);
+  await admin().storage.from("resumes").remove([`${other}/resume.txt`]);
+
   const { data: prof } = await admin().from("profiles").select("settings").eq("id", userId).single();
   await admin().from("profiles").update({ settings: { ...prof!.settings, save_own_audio: true } }).eq("id", userId);
   const sid = await liveWithQuestion(page, jobId, "請先簡單自我介紹。");
@@ -119,7 +135,7 @@ test("刪除整個目標職缺：題庫、場次、逐字稿、報告、錄音�
   expect(await listRecordings(userId)).toHaveLength(1);
 
   await page.goto(`/app/jobs/${jobId}`);
-  await page.getByTestId("delete-job").click();
+  await confirm(page, "delete-job");
   await expect(page).toHaveURL(/\/app\?deleted=1$/, { timeout: 20_000 });
   const db = admin();
   expect((await db.from("jobs").select("id").eq("id", jobId)).data).toHaveLength(0);

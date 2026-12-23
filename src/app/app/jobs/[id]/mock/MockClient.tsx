@@ -1,6 +1,7 @@
 "use client";
 // 模擬面試：開場設定 → 文字或語音對話（面試中不給回饋）→ 時間到自然收尾 → 檢討報告。
 // 可同時開啟「協助視窗」，用和正式面試相同的提示流程練習一邊聽、一邊看、一邊回答。
+import { arrows } from "@/components/arrows";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -9,6 +10,7 @@ import { createClient } from "@/lib/supabase/client";
 import { RealtimeClient } from "@/lib/realtime-client";
 import { ChannelCapture, CaptureError } from "@/lib/audio-capture";
 import { OwnRecorder, finishOwnRecording } from "@/lib/own-recorder";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { PromptCard, type DisplayMode } from "@/components/PromptCard";
 import type { Card, Segment } from "@/core/live/engine";
 
@@ -41,7 +43,7 @@ export function MockClient({
   const hydrated = useSyncExternalStore(noopSub, () => true, () => false);
   const [phase, setPhase] = useState<"setup" | "running" | "finishing">("setup");
   const [cfg, setCfg] = useState<Config>({
-    type: job.language === "en" ? "english" : retry ? "behavioral" : "behavioral",
+    type: job.language === "en" ? "english" : "behavioral",
     minutes: retry ? Math.min(5, maxMinutes) : Math.min(10, maxMinutes),
     difficulty: "normal",
     style: "neutral",
@@ -69,7 +71,6 @@ export function MockClient({
   const answerRef = useRef("");
   const audioRef = useRef<HTMLAudioElement>(null);
   const cfgRef = useRef(cfg);
-  const chatEnd = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     cfgRef.current = cfg;
@@ -78,7 +79,8 @@ export function MockClient({
     answerRef.current = answer;
   }, [answer]);
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ block: "end" });
+    // 捲到整頁底部：捲到清單尾端的話，最後一句會被貼底的輸入框蓋住
+    window.scrollTo(0, document.documentElement.scrollHeight);
   }, [msgs]);
   useEffect(() => {
     if (phase !== "running") return;
@@ -172,12 +174,14 @@ export function MockClient({
     async (sid: string, body: { answer?: string; end?: boolean }, releasedAt: number | null = null) => {
       setBusy(true);
       setErr(null);
-      const r = await fetch(`/api/mock/${sid}/turn`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-      const b = await r.json().catch(() => ({}));
+      const r = await fetch(`/api/mock/${sid}/turn`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+      const b = (await r?.json().catch(() => ({}))) ?? {};
       setBusy(false);
-      if (!r.ok) {
+      if (!r?.ok) {
         if (b.done) router.push(`/app/sessions/${sid}?from=mock`);
-        setErr(b.error ?? "發生錯誤，請再試一次");
+        if (body.answer) setAnswer((a) => a || body.answer!); // 沒送成功就把打好的回答放回框裡
+        if (body.end) setPhase("running");
+        setErr(b.error ?? (body.answer || body.end ? "沒有送出去。請確認網路後再按一次。" : "面試官還沒開口。請確認網路後再試一次。"));
         return false;
       }
       if (body.answer) setMsgs((m) => [...m, { seq: b.seq - 2, speaker: "self", text: body.answer! }]);
@@ -208,12 +212,12 @@ export function MockClient({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jobId: job.id, kind: "mock", mode: cfg.mode, language, config: { type: cfg.type, minutes: cfg.minutes, difficulty: cfg.difficulty, style: cfg.style, singleQuestion: retry } }),
-    });
-    const b = await r.json().catch(() => ({}));
+    }).catch(() => null);
+    const b = (await r?.json().catch(() => ({}))) ?? {};
     setBusy(false);
-    if (!r.ok) {
-      setErr(b.error ?? "無法開始");
-      if (r.status === 402) router.push(`/pricing?reason=${encodeURIComponent(b.reason ?? "")}`);
+    if (!r?.ok) {
+      setErr(b.error ?? "沒有開始成功，請再按一次。");
+      if (r?.status === 402) router.push(`/pricing?reason=${encodeURIComponent(b.reason ?? "")}`);
       return;
     }
     setSessionId(b.sessionId);
@@ -273,7 +277,11 @@ export function MockClient({
   // 語音模式：按住空白鍵回答
   useEffect(() => {
     if (phase !== "running" || cfg.mode !== "voice") return;
-    const typing = (e: KeyboardEvent) => (e.target as HTMLElement)?.tagName === "TEXTAREA" || (e.target as HTMLElement)?.tagName === "INPUT";
+    // 在輸入框、面板和其他按鈕上，空白鍵維持原本的用途
+    const typing = (e: KeyboardEvent) => {
+      const el = e.target instanceof Element ? e.target : null;
+      return !el?.closest("[data-testid=talk-toggle]") && !!el?.closest("textarea,input,select,button,a,summary,audio,dialog");
+    };
     const down = (e: KeyboardEvent) => {
       if (e.code === "Space" && !e.repeat && !typing(e)) {
         e.preventDefault();
@@ -298,45 +306,56 @@ export function MockClient({
   const left = cfg.minutes * 60 - elapsed;
   const latestCard = cards[cards.length - 1] ?? null;
 
+  const opt = (label: string, options: [string, string, boolean?][], value: string, onPick: (v: string) => void) => (
+    <div>
+      <span className="label">{label}</span>
+      <div className="flex flex-wrap gap-2" role="radiogroup" onKeyDown={arrows} aria-label={label}>
+        {options.map(([k, text, off]) => (
+          <button key={k} type="button" role="radio" aria-checked={value === k} disabled={off} className="choice" onClick={() => onPick(k)}>
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   if (phase === "setup")
     return (
-      <main className="mx-auto max-w-3xl px-6 py-10" data-testid="mock-setup" data-ready={hydrated ? "1" : "0"}>
-        <nav className="text-sm text-muted">
-          <Link href={`/app/jobs/${job.id}`} className="hover:underline">
-            ← {job.company}・{job.title}
-          </Link>
-        </nav>
-        <p className="folio mt-6">Mock interview</p>
-        <h1 className="serif mt-1 text-3xl font-bold">{retry ? "重練這題" : "模擬面試"}</h1>
+      <main id="main" className="page" data-testid="mock-setup" data-ready={hydrated ? "1" : "0"}>
+        <Link href={`/app/jobs/${job.id}`} className="link">
+          {job.company}　{job.title}
+        </Link>
+        <h1 className="title mt-2">{retry ? "重練這題" : "模擬面試"}</h1>
         {retry && (
-          <p className="mt-3 rounded border border-brass/40 bg-brass/5 p-4" data-testid="retry-question">
+          <p className="mt-4 max-w-3xl text-xl font-bold leading-9" data-testid="retry-question">
             {retry}
           </p>
         )}
         {resume && (
-          <div className="panel mt-6 flex flex-wrap items-center justify-between gap-3 p-4" data-testid="resume-box">
-            <span>你有一場進行中的模擬面試（{resume.transcript.length} 段對話）。</span>
-            <span className="flex gap-2">
-              <button className="btn btn-brass !min-h-9" onClick={resumeSession} data-testid="resume-mock">
+          <section className="mt-6 bg-hi p-5 sm:p-8" data-testid="resume-box">
+            <h2 className="display text-2xl">有一場還沒結束</h2>
+            <p className="mt-1">已經談了 {resume.transcript.length} 段。</p>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <button className="btn" onClick={resumeSession} data-testid="resume-mock">
                 回到這一場
               </button>
               <button
-                className="btn btn-ghost !min-h-9"
+                className="btn btn-line"
                 onClick={async () => {
                   await fetch(`/api/mock/${resume.sessionId}/turn`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ end: true }) });
                   router.push(`/app/sessions/${resume.sessionId}?from=mock`);
                 }}
               >
-                結束並看報告
+                結束，看報告
               </button>
-            </span>
-          </div>
+            </div>
+          </section>
         )}
-        <div className="panel mt-6 grid gap-5 p-6 sm:grid-cols-2">
+        <div className="mt-8 grid max-w-4xl gap-x-12 gap-y-7 md:grid-cols-2">
           {!retry && (
-            <div>
+            <div className="md:col-span-2">
               <label className="label" htmlFor="m-type">面試類型</label>
-              <select id="m-type" className="field" value={cfg.type} onChange={(e) => setCfg({ ...cfg, type: e.target.value })}>
+              <select id="m-type" className="field max-w-md" value={cfg.type} onChange={(e) => setCfg({ ...cfg, type: e.target.value })}>
                 {Object.entries(T.mockType).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -345,129 +364,95 @@ export function MockClient({
               </select>
             </div>
           )}
-          <div>
-            <span className="label">長度</span>
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="長度">
-              {(retry ? [5] : [10, 20, 30]).map((m) => (
-                <button key={m} type="button" role="radio" aria-checked={cfg.minutes === m} disabled={m > maxMinutes} className={`btn !px-2 whitespace-nowrap !min-h-9 flex-1 ${cfg.minutes === m ? "btn-primary" : "btn-ghost"}`} onClick={() => setCfg({ ...cfg, minutes: m })}>
-                  {m} 分鐘
-                </button>
-              ))}
-            </div>
-            {maxMinutes < 30 && !retry && <p className="mt-1 text-xs text-muted">你的方案這一場最多 {maxMinutes} 分鐘。</p>}
-          </div>
-          <div>
-            <label className="label" htmlFor="m-diff">難度</label>
-            <select id="m-diff" className="field" value={cfg.difficulty} onChange={(e) => setCfg({ ...cfg, difficulty: e.target.value })}>
-              {Object.entries(T.difficulty).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="label" htmlFor="m-style">面試官風格</label>
-            <select id="m-style" className="field" value={cfg.style} onChange={(e) => setCfg({ ...cfg, style: e.target.value })}>
-              {Object.entries(T.mockStyle).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <span className="label">回答方式</span>
-            <div className="flex gap-2" role="radiogroup" aria-label="回答方式">
-              {(["text", "voice"] as const).map((m) => (
-                <button key={m} type="button" role="radio" aria-checked={cfg.mode === m} className={`btn !min-h-9 flex-1 ${cfg.mode === m ? "btn-primary" : "btn-ghost"}`} onClick={() => setCfg({ ...cfg, mode: m })}>
-                  {m === "text" ? "文字" : "語音"}
-                </button>
-              ))}
-            </div>
-          </div>
-          <label className="flex items-center gap-2 self-end text-sm">
+          {opt("回答方式", [["text", "文字"], ["voice", "語音"]], cfg.mode, (v) => setCfg({ ...cfg, mode: v as Config["mode"] }))}
+          {opt("長度", (retry ? [5] : [10, 20, 30]).map((m) => [String(m), `${m} 分鐘`, m > maxMinutes]), String(cfg.minutes), (v) => setCfg({ ...cfg, minutes: Number(v) }))}
+          {opt("難度", Object.entries(T.difficulty) as [string, string][], cfg.difficulty, (v) => setCfg({ ...cfg, difficulty: v }))}
+          {opt("面試官", Object.entries(T.mockStyle) as [string, string][], cfg.style, (v) => setCfg({ ...cfg, style: v }))}
+          <label className="flex min-h-11 items-center gap-3 font-bold md:col-span-2">
             <input type="checkbox" checked={cfg.assist} onChange={(e) => setCfg({ ...cfg, assist: e.target.checked })} data-testid="assist-toggle" />
-            同時開啟協助視窗（練習一邊聽、一邊看提示、一邊回答）
+            練習時也顯示提示
           </label>
         </div>
-        {maxMinutes <= 0 && <p className="mt-4 text-rust">模擬面試的額度已用完。<Link href="/pricing" className="underline">看方案</Link></p>}
+        {maxMinutes < 30 && maxMinutes > 0 && !retry && <p className="mt-4 text-muted">這一場最多 {maxMinutes} 分鐘。</p>}
+        {maxMinutes <= 0 && (
+          <p className="note note-bad mt-6">
+            模擬面試的時間用完了。<Link href="/pricing?reason=quota_mock" className="underline underline-offset-4">怎麼增加時間</Link>
+          </p>
+        )}
         {err && (
-          <p className="mt-4 text-rust" role="alert">
+          <p className="note note-bad mt-6" role="alert">
             {err}
           </p>
         )}
-        <button className="btn btn-brass mt-6" onClick={start} disabled={busy || !hydrated} data-testid="start-mock">
-          {busy ? "準備中…" : "開始模擬面試"}
+        <button className={`btn mt-8 ${resume ? "" : "btn-hi"}`} onClick={start} disabled={busy || !hydrated} aria-busy={busy} data-testid="start-mock">
+          {busy ? "準備中…" : retry ? "開始重練" : "開始模擬面試"}
         </button>
-        <p className="mt-3 text-sm text-muted">面試進行中不會給回饋，結束後產生檢討報告。</p>
       </main>
     );
 
+  const finishing = phase === "finishing";
   return (
-    <main className={`grid min-h-[calc(100dvh-4rem)] ${cfg.assist ? "lg:grid-cols-[1fr_440px]" : ""}`} data-testid="mock-running" data-mode={cfg.mode} data-phase={phase}>
-      <section className="mx-auto flex w-full max-w-3xl flex-col px-6 py-6">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-4">
-          <div>
-            <span className="stamp text-brass">{T.sessionKind.mock}</span>
-            <span className="ml-3 text-sm text-muted">
-              {T.mockType[cfg.type] ?? ""}・{cfg.mode === "voice" ? "語音" : "文字"}
-            </span>
-          </div>
-          <span className={`font-mono text-sm ${left < 60 ? "text-rust" : "text-muted"}`} data-testid="mock-timer">
+    <main id="main" className={`flex min-h-[calc(100dvh-4.5rem)] flex-col lg:grid ${cfg.assist ? "lg:grid-cols-[1fr_minmax(22rem,34%)]" : ""}`} data-testid="mock-running" data-mode={cfg.mode} data-phase={phase}>
+      <h1 className="sr-only">模擬面試</h1>
+      <section className="gutter mx-auto flex w-full min-w-0 max-w-5xl flex-1 flex-col py-4">
+        <div className="flex items-center justify-between gap-3">
+          <p className={`font-bold tabular-nums ${left < 60 ? "text-bad" : ""}`} data-testid="mock-timer">
             {left > 0 ? `剩 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "時間到，面試官會收尾"}
-          </span>
-          <button
-            className="btn btn-ghost !min-h-9 text-sm"
-            disabled={busy || phase === "finishing" || !sessionId}
-            data-testid="end-mock"
-            onClick={async () => {
-              if (!sessionId || !confirm("提早結束並產生報告？")) return;
+          </p>
+          <ConfirmButton
+            className="btn btn-line btn-sm shrink-0"
+            title="結束模擬面試？"
+            detail="已經回答的部分會產生報告。"
+            yes="結束，看報告"
+            danger={false}
+            disabled={busy || finishing || !sessionId}
+            testId="end-mock"
+            onConfirm={async () => {
+              if (!sessionId) return;
               setPhase("finishing");
               await turn(sessionId, { answer: answerRef.current.trim() || undefined, end: true });
             }}
           >
-            {phase === "finishing" ? "產生報告中…" : "結束並看報告"}
-          </button>
-        </header>
-        <ol className="flex-1 space-y-4 overflow-y-auto py-6" data-testid="mock-chat">
+            {finishing ? "整理報告中…" : "結束"}
+          </ConfirmButton>
+        </div>
+        <ol className="flex-1 space-y-5 py-6" data-testid="mock-chat" aria-live="polite">
           {msgs.map((m, i) => (
-            <li key={`${m.seq}-${i}`} className={`flex ${m.speaker === "self" ? "justify-end" : "justify-start"}`} data-speaker={m.speaker}>
-              <p className={`max-w-[85%] whitespace-pre-wrap rounded-lg px-4 py-3 leading-7 ${m.speaker === "self" ? "bg-ink text-chalk" : "panel"}`}>{m.text}</p>
+            <li key={`${m.seq}-${i}`} className={m.speaker === "self" ? "flex justify-end" : ""} data-speaker={m.speaker}>
+              <p className={`arrive whitespace-pre-wrap ${m.speaker === "self" ? "panel max-w-[85%] px-4 py-3" : "max-w-[34em] text-xl font-bold leading-9"}`}>{m.text}</p>
             </li>
           ))}
-          {busy && <li className="text-sm text-muted">面試官思考中…</li>}
-          <div ref={chatEnd} />
+          {busy && <li className="text-muted">面試官正在想…</li>}
         </ol>
         <audio ref={audioRef} controls={!!audioUrl} className={audioUrl ? "mb-3 w-full" : "hidden"} data-testid="tts-audio" />
         {err && (
-          <p className="mb-2 text-sm text-rust" role="alert">
-            {err}
+          <p className="note note-bad mb-3" role="alert">
+            {err}{" "}
+            {msgs.length === 0 && sessionId && !busy && <button className="link" onClick={() => void turn(sessionId, {})}>再試一次</button>}
           </p>
         )}
-        <div className="border-t border-rule pt-4">
+        <div className="sticky bottom-0 bg-paper pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
           {cfg.mode === "voice" && (
-            <div className="mb-3 flex flex-wrap items-center gap-3">
-              <button className={`btn ${talking ? "btn-danger" : "btn-brass"}`} onClick={() => (talking ? void stopTalk() : startTalk())} disabled={busy || phase === "finishing"} data-testid="talk-toggle" aria-pressed={talking}>
-                {talking ? "回答完畢" : "開始回答"}
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <button className={`btn ${talking ? "" : "btn-hi"}`} onClick={() => (talking ? void stopTalk() : startTalk())} disabled={busy || finishing} data-testid="talk-toggle" aria-pressed={talking}>
+                {talking ? "說完了" : "開始回答"}
               </button>
-              <span className="text-sm text-muted">{talking ? "正在聽…說完按「回答完畢」或放開空白鍵" : "按住空白鍵說話，放開就送出；也可以點按鈕切換"}</span>
-              {partial && <span className="text-sm text-ink-2">{partial}</span>}
+              <span className="min-w-0 flex-1 text-muted">{partial || (talking ? "正在聽…" : "也可以按住空白鍵說話")}</span>
             </div>
           )}
           <form
-            className="flex gap-2"
+            className="flex items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               void submit();
             }}
           >
             <textarea
-              className="field leading-7"
-              rows={cfg.mode === "voice" ? 3 : 4}
+              className="field min-w-0 flex-1"
+              rows={3}
               value={answer}
               onChange={(e) => setAnswer(e.target.value)}
-              placeholder={cfg.mode === "voice" ? "辨識出的回答會出現在這裡，可以修改後送出" : "輸入你的回答"}
+              placeholder={cfg.mode === "voice" ? "你說的話會出現在這裡" : "像平常講話一樣回答"}
               aria-label="你的回答"
               data-testid="mock-answer"
               onKeyDown={(e) => {
@@ -477,17 +462,15 @@ export function MockClient({
                 }
               }}
             />
-            <button className="btn btn-primary shrink-0 self-end" disabled={busy || !answer.trim() || phase === "finishing"} data-testid="mock-send">
+            <button className={`btn shrink-0 ${cfg.mode === "voice" ? "" : "btn-hi"}`} disabled={busy || !answer.trim() || finishing} data-testid="mock-send">
               送出
             </button>
           </form>
-          <p className="mt-2 text-xs text-muted">⌘／Ctrl＋Enter 送出</p>
         </div>
       </section>
       {cfg.assist && (
-        <aside className="night border-l border-night-3 p-6" data-testid="assist-panel">
-          <p className="text-xs tracking-wider text-[#8b95a5]">協助視窗・和正式面試相同的提示</p>
-          <div className="mt-4">{latestCard ? <PromptCard key={latestCard.id} card={latestCard} mode={displayMode} zhAssist={zhAssist} compact /> : <p className="text-[#8b95a5]">面試官提問後，提示會出現在這裡。</p>}</div>
+        <aside className="night sticky top-0 z-10 order-first max-h-[42dvh] overflow-y-auto p-5 lg:static lg:order-none lg:max-h-none lg:overflow-visible lg:p-8" tabIndex={0} data-testid="assist-panel" aria-label="提示">
+          <div className="lg:sticky lg:top-8">{latestCard ? <PromptCard key={latestCard.id} card={latestCard} mode={displayMode} zhAssist={zhAssist} compact /> : <p className="text-dim">面試官提問後，提示會出現在這裡。</p>}</div>
         </aside>
       )}
     </main>

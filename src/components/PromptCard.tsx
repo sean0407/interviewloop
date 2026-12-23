@@ -1,13 +1,17 @@
 "use client";
-// 提示卡：電腦、手機、模擬面試的協助視窗共用。第一行最大、最先出現；來源用印章標籤一眼區分。
+// 提示卡：正式面試、手機、模擬面試共用。先看到一行大字，再看到重點；其他資訊都放在後面。
+// 螢光黃只標在「你自己定稿的答案」，現場產生的內容不標，一眼就能分辨能不能放心講。
+import { arrows } from "@/components/arrows";
 import { useState } from "react";
-import { T, sourceClass } from "@/copy/zh";
+import { T } from "@/copy/zh";
+import { cueSize } from "@/core/cue";
+import { CueLine } from "./CueView";
 import type { Card } from "@/core/live/engine";
 import type { CodeLanguage } from "@/core/ai/schemas";
 
 export type DisplayMode = "points" | "full";
 
-const CODE_LANGS: { id: CodeLanguage; label: string }[] = [
+export const CODE_LANGS: { id: CodeLanguage; label: string }[] = [
   { id: "python", label: "Python" },
   { id: "javascript", label: "JavaScript" },
   { id: "java", label: "Java" },
@@ -15,10 +19,11 @@ const CODE_LANGS: { id: CodeLanguage; label: string }[] = [
   { id: "sql", label: "SQL" },
 ];
 
-export function SourceStamp({ source }: { source: string }) {
+function Source({ source }: { source: string }) {
+  const text = T.source[source] ?? source;
   return (
-    <span className={`stamp ${sourceClass(source)}`} data-testid="card-source" data-source={source}>
-      {T.source[source] ?? source}
+    <span className="font-bold" data-testid="card-source" data-source={source}>
+      {source === "finalized" ? <mark>{text}</mark> : text}
     </span>
   );
 }
@@ -46,71 +51,68 @@ export function PromptCard({
   if (card.source === "code" && c.code) return <CodeCard card={card} onSolution={onSolution} codeLanguage={codeLanguage} compact={compact} />;
 
   return (
-    <article className="reveal" data-testid="prompt-card" data-card-id={card.id} data-source={card.source} data-status={card.status} data-mode={mode}>
-      <header className="mb-3 flex flex-wrap items-center gap-3">
-        <SourceStamp source={card.source} />
-        {c.confidence && <span className="text-sm text-src-draft" data-testid="card-confidence">{T.confidence[c.confidence]}</span>}
-        {card.trigger !== "auto" && <span className="text-xs text-[#8b95a5]">{card.trigger === "manual" ? "手動觸發" : card.trigger === "typed" ? "打字輸入" : ""}</span>}
-        {card.latencyFirstMs != null && <span className="ml-auto font-mono text-xs text-[#6b7585]" title="從問題結束到第一行出現">{(card.latencyFirstMs / 1000).toFixed(1)}s</span>}
-      </header>
-      <p className="mb-2 text-sm text-[#a9b1bd]" data-testid="card-question">
-        問：{card.question}
+    <article className={`arrive ${compact ? "cue-small" : ""}`} data-testid="prompt-card" data-card-id={card.id} data-source={card.source} data-status={card.status} data-mode={mode}>
+      <p className={`line-clamp-3 text-dim ${compact ? "" : "sm:text-lg"}`} data-testid="card-question">
+        {card.question}
       </p>
-      <p className={compact ? "text-xl font-bold leading-snug text-[#fffaf0]" : "cue-first"} data-testid="card-first" aria-live="polite">
-        {c.firstLine || (partial ? "…" : "")}
+      <p className="cue mt-2" data-len={cueSize(c.firstLine)} data-testid="card-first" aria-live="polite">
+        {c.firstLine ? <CueLine text={c.firstLine} highlight={card.source === "finalized"} /> : partial ? "…" : ""}
       </p>
       {/* 中譯最後才到，放在第一行下面，不會把正在唸的句子往下推 */}
       {zhAssist && c.translation && (
-        <p className="mt-2 text-sm text-[#c9c3b5]" data-testid="card-translation">
-          中譯：{c.translation}
+        <p className="mt-3 text-lg" data-testid="card-translation">
+          {c.translation}
         </p>
       )}
+      {card.source === "knowledge" && <p className="mt-3"><Source source={card.source} /></p>}
       {c.points && c.points.length > 0 && (
-        <ul className="mt-4 space-y-2" data-testid="card-points">
+        <ul className="cue-points mt-5" data-testid="card-points">
           {c.points.map((p, i) => (
-            <li key={i} className={`${compact ? "text-base leading-7 text-[#e9e4d8]" : "cue-point"} flex gap-3`}>
-              <span className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-src-draft" aria-hidden />
-              <span>
-                {p}
-                {zhAssist && c.glossary?.length ? <Gloss text={p} glossary={c.glossary} /> : null}
-              </span>
+            <li key={i}>
+              {p}
+              {zhAssist && c.glossary?.length ? <Gloss text={p} glossary={c.glossary} /> : null}
             </li>
           ))}
         </ul>
       )}
       {partial && c.firstLine && (
-        <p className="mt-4 flex items-center gap-2 text-sm text-[#8b95a5]" data-testid="card-streaming">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-src-generated motion-reduce:animate-none" aria-hidden />
-          後續重點整理中，可以先開口
+        <p className="mt-4 text-dim" data-testid="card-streaming">
+          重點還在整理，可以先開口
         </p>
       )}
       {c.experience && (
-        <p className="mt-4 border-l-2 border-src-finalized pl-3 text-base leading-7 text-[#d9e8df]" data-testid="card-experience">
-          <span className="mr-2 text-xs font-bold tracking-wider text-src-finalized">可用經歷</span>
+        <p className="mt-5 text-lg" data-testid="card-experience">
+          <b>可以講的經歷：</b>
           {c.experience}
         </p>
       )}
       {c.stallLine && (
-        <p className="mt-3 text-base text-[#f0c9bd]" data-testid="card-stall">
-          <span className="mr-2 text-xs font-bold tracking-wider text-src-knowledge">沒把握時可以說</span>
+        <p className="mt-3 text-lg" data-testid="card-stall">
+          <b>不確定時可以說：</b>
           {c.stallLine}
         </p>
       )}
       {c.missingFacts && c.missingFacts.length > 0 && (
-        <div className="mt-3 rounded border border-src-draft/40 p-3 text-sm text-[#e9d6a8]" data-testid="card-missing">
-          <span className="font-bold">素材不足，需要你自己補充：</span>
+        <p className="note mt-4" data-testid="card-missing">
+          <b>履歷裡沒有，要你自己補：</b>
           {c.missingFacts.join("；")}
-        </div>
+        </p>
       )}
+      <p className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 text-dim">
+        {card.source !== "knowledge" && <Source source={card.source} />}
+        {c.confidence && c.confidence !== "high" && <span data-testid="card-confidence">{T.confidence[c.confidence]}</span>}
+        {card.trigger === "manual" && <span>手動觸發</span>}
+        {card.trigger === "typed" && <span>打字輸入</span>}
+      </p>
       {c.full && (
-        <div className="mt-4">
+        <div className="mt-1">
           {mode === "points" && (
-            <button className="text-sm text-src-generated underline-offset-4 hover:underline" onClick={() => setShowFull((v) => !v)} aria-expanded={showFull}>
-              {showFull ? "收合完整示範回答" : "展開完整示範回答"}
+            <button className="link" onClick={() => setShowFull((v) => !v)} aria-expanded={showFull}>
+              {showFull ? "收起完整答案" : "看完整答案"}
             </button>
           )}
           {fullVisible && (
-            <p className={`${mode === "full" ? "" : "mt-2"} whitespace-pre-wrap text-lg leading-8 text-[#e9e4d8]`} data-testid="card-full">
+            <p className="mt-2 max-w-[42em] whitespace-pre-wrap text-lg leading-8" data-testid="card-full">
               {c.full}
             </p>
           )}
@@ -118,7 +120,6 @@ export function PromptCard({
       )}
       {card.source === "unavailable" && (
         <div className="mt-4" data-testid="card-unavailable">
-          <p className="text-base text-[#e9d6a8]">{c.error ?? "提示服務暫時無法使用。以下是你的定稿答案，可以直接參考。"}</p>
           <FinalizedList items={c.finalizedList ?? []} />
         </div>
       )}
@@ -129,19 +130,26 @@ export function PromptCard({
 function Gloss({ text, glossary }: { text: string; glossary: { term: string; zh: string }[] }) {
   const hits = glossary.filter((g) => text.toLowerCase().includes(g.term.toLowerCase()));
   if (!hits.length) return null;
-  return <span className="ml-2 text-sm text-[#a9b1bd]">（{hits.map((g) => `${g.term}＝${g.zh}`).join("、")}）</span>;
+  return <span className="ml-2 text-base font-normal text-dim">（{hits.map((g) => `${g.term}＝${g.zh}`).join("、")}）</span>;
 }
 
+/** 定稿答案清單：點一題，直接用大字看那一題 */
 export function FinalizedList({ items, filter = "" }: { items: { question: string; answer: string }[]; filter?: string }) {
   const f = filter.trim().toLowerCase();
   const shown = f ? items.filter((i) => i.question.toLowerCase().includes(f) || i.answer.toLowerCase().includes(f)) : items;
-  if (!items.length) return <p className="mt-2 text-sm text-[#8b95a5]">這個職缺還沒有定稿答案。準備時把擬答標記為定稿，這裡就會出現。</p>;
+  if (!items.length) return <p className="mt-4">這個職缺還沒有定稿的答案。</p>;
+  if (!shown.length) return <p className="mt-4">找不到「{filter}」，換個字試試。</p>;
   return (
-    <ol className="mt-3 space-y-3" data-testid="finalized-list">
+    <ol className="mt-4" data-testid="finalized-list">
       {shown.map((i, k) => (
-        <li key={k} className="rounded border border-night-3 p-3">
-          <p className="text-sm text-[#a9b1bd]">{i.question}</p>
-          <p className="mt-1 whitespace-pre-wrap text-base leading-7 text-[#fffaf0]">{i.answer}</p>
+        <li key={k}>
+          <details className="group border-t-2 border-night-3">
+            <summary className="flex min-h-16 items-center gap-4 py-3 text-lg font-bold [&::-webkit-details-marker]:hidden">
+              <span className="min-w-0 flex-1">{i.question}</span>
+              <span aria-hidden className="display text-2xl transition-transform group-open:rotate-45">＋</span>
+            </summary>
+            <p className="max-w-[36em] whitespace-pre-wrap pb-6 text-xl leading-9">{i.answer}</p>
+          </details>
         </li>
       ))}
     </ol>
@@ -161,88 +169,90 @@ function CodeCard({ card, onSolution, codeLanguage, compact }: { card: Card; onS
           key: "steps",
           title: "解法步驟",
           body: (
-            <ol className="list-decimal space-y-1 pl-5">
+            <ol className="list-decimal space-y-1 pl-6">
               {h.steps.map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ol>
           ),
         },
-        { key: "complexity", title: "時間與空間效率", body: h.complexity },
+        { key: "complexity", title: "時間與空間", body: h.complexity },
         {
           key: "edge",
           title: "邊界情況",
           body: (
-            <ul className="list-disc space-y-1 pl-5">
+            <ul className="list-disc space-y-1 pl-6">
               {h.edgeCases.map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ul>
           ),
         },
-        { key: "talk", title: "思路講法", body: h.talkTrack },
+        { key: "talk", title: "可以這樣講", body: h.talkTrack },
       ]
     : [];
   return (
-    <article className="reveal" data-testid="prompt-card" data-card-id={card.id} data-source="code" data-status={card.status}>
-      <header className="mb-3 flex flex-wrap items-center gap-3">
-        <SourceStamp source="code" />
-        {h && <span className="text-sm text-src-draft">{T.confidence[h.confidence]}</span>}
-      </header>
-      <p className={compact ? "text-xl font-bold text-[#fffaf0]" : "cue-first"} data-testid="card-first">
+    <article className={`arrive ${compact ? "cue-small" : ""}`} data-testid="prompt-card" data-card-id={card.id} data-source="code" data-status={card.status}>
+      <p className="cue" data-len={cueSize(card.content.firstLine)} data-testid="card-first">
         {card.content.firstLine}
       </p>
-      {h?.uncertainNote && <p className="mt-2 text-sm text-[#f0c9bd]">{h.uncertainNote}</p>}
-      <div className="mt-4 space-y-4" data-testid="code-sections">
+      <p className="mt-3 flex flex-wrap gap-x-4 text-dim">
+        <Source source="code" />
+        {h && h.confidence !== "high" && <span>{T.confidence[h.confidence]}</span>}
+      </p>
+      {h?.uncertainNote && <p className="note mt-3">{h.uncertainNote}</p>}
+      <div className="mt-6 max-w-[42em] space-y-5" data-testid="code-sections">
         {sections.map((s) => (
           <section key={s.key} data-testid={`code-${s.key}`}>
-            <h4 className="text-xs font-bold tracking-wider text-src-generated">{s.title}</h4>
-            <div className="mt-1 text-lg leading-8 text-[#e9e4d8]">{s.body}</div>
+            <h4 className="font-bold text-dim">{s.title}</h4>
+            <div className="mt-1 text-lg leading-8">{s.body}</div>
           </section>
         ))}
       </div>
       {onSolution && (
-        <div className="mt-5 border-t border-night-3 pt-4">
-          <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="程式語言">
-            {CODE_LANGS.map((l) => (
-              <button
-                key={l.id}
-                role="radio"
-                aria-checked={lang === l.id}
-                className={`rounded-full border px-3 py-1 text-sm ${lang === l.id ? "border-src-generated bg-src-generated/15 text-[#fffaf0]" : "border-night-3 text-[#a9b1bd]"}`}
-                onClick={() => {
-                  setLang(l.id);
-                  if (open && !code.solutions[l.id]) onSolution(card.id, l.id);
-                }}
-              >
-                {l.label}
-              </button>
-            ))}
-            <button
-              className="btn btn-ghost ml-auto !min-h-9 text-sm"
-              aria-expanded={open}
-              onClick={() => {
-                const next = !open;
-                setOpen(next);
-                if (next && !sol) onSolution(card.id, lang);
-              }}
-            >
-              {open ? "收合程式碼" : "展開完整程式碼"}
-            </button>
-          </div>
+        <div className="rule mt-6 pt-5">
+          <button
+            className="btn btn-line"
+            aria-expanded={open}
+            onClick={() => {
+              const next = !open;
+              setOpen(next);
+              if (next && !sol) onSolution(card.id, lang);
+            }}
+          >
+            {open ? "收起程式碼" : "看完整程式碼"}
+          </button>
           {open && (
-            <div className="mt-3" data-testid="code-solution" data-lang={lang}>
+            <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" onKeyDown={arrows} aria-label="程式語言">
+              {CODE_LANGS.map((l) => (
+                <button
+                  key={l.id}
+                  role="radio"
+                  aria-checked={lang === l.id}
+                  className="choice"
+                  onClick={() => {
+                    setLang(l.id);
+                    if (!code.solutions[l.id]) onSolution(card.id, l.id);
+                  }}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {open && (
+            <div className="mt-4" data-testid="code-solution" data-lang={lang}>
               {sol && !sol.code ? (
-                <p className="text-sm text-[#e9d6a8]" data-testid="code-note">{sol.note || "這個語言沒有可提供的程式碼。"}</p>
+                <p data-testid="code-note">{sol.note || "這個語言沒有可以提供的程式碼。"}</p>
               ) : sol ? (
                 <>
-                  <pre className="overflow-x-auto rounded bg-[#0a0d12] p-4 font-mono text-sm leading-6 text-[#e6edf3]">
+                  <pre className="overflow-x-auto bg-night-2 p-4 font-mono text-base leading-7" tabIndex={0} role="region" aria-label="程式碼">
                     <code>{sol.code}</code>
                   </pre>
-                  {sol.note && <p className="mt-2 text-sm text-[#a9b1bd]">{sol.note}</p>}
+                  {sol.note && <p className="mt-2 text-dim">{sol.note}</p>}
                 </>
               ) : (
-                <p className="text-sm text-[#8b95a5]">產生 {CODE_LANGS.find((l) => l.id === lang)?.label} 程式碼中…</p>
+                <p className="text-dim">正在寫 {CODE_LANGS.find((l) => l.id === lang)?.label} 版本…</p>
               )}
             </div>
           )}

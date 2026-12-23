@@ -1,17 +1,9 @@
 "use client";
 // 程式面試：貼上題目文字，或上傳／貼上一張你自己截的題目圖片。每次都由你主動送出，不會自動擷取畫面。
 import { useState } from "react";
-import { PromptCard, type DisplayMode } from "@/components/PromptCard";
+import { CODE_LANGS, PromptCard, type DisplayMode } from "@/components/PromptCard";
 import type { Card } from "@/core/live/engine";
 import type { CodeLanguage } from "@/core/ai/schemas";
-
-const LANGS: { id: CodeLanguage; label: string }[] = [
-  { id: "python", label: "Python" },
-  { id: "javascript", label: "JavaScript" },
-  { id: "java", label: "Java" },
-  { id: "cpp", label: "C++" },
-  { id: "sql", label: "SQL" },
-];
 
 const MAX_IMAGE = 8 * 1024 * 1024;
 
@@ -51,25 +43,28 @@ export function CodePanel({
   }
 
   return (
-    <div className="space-y-6" data-testid="code-panel">
-      <div className="grid gap-4 lg:grid-cols-[1fr_220px]">
-        <div
-          onPaste={(e) => {
-            const f = [...e.clipboardData.files].find((x) => x.type.startsWith("image/"));
-            if (f) {
-              e.preventDefault();
-              void sendImage(f);
-            }
-          }}
-        >
-          <label className="label !text-[#a9b1bd]" htmlFor="code-problem">題目文字</label>
-          <textarea id="code-problem" className="field font-mono text-sm" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="把題目貼在這裡；也可以直接在這裡貼上截圖" data-testid="code-problem" />
-        </div>
-        <div className="space-y-3">
-          <div>
-            <label className="label !text-[#a9b1bd]" htmlFor="code-lang">程式語言</label>
+    <div data-testid="code-panel">
+      <h2 className="title">程式題</h2>
+      {card ? (
+        <button className="link mt-2" onClick={() => { setText(""); onClear(); }}>換下一題</button>
+      ) : null}
+      <div
+        className={`mt-4 max-w-3xl ${card ? "hidden" : ""}`}
+        onPaste={(e) => {
+          const f = [...e.clipboardData.files].find((x) => x.type.startsWith("image/"));
+          if (f) {
+            e.preventDefault();
+            void sendImage(f);
+          }
+        }}
+      >
+        <label className="label" htmlFor="code-problem">題目</label>
+        <textarea id="code-problem" className="field" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="貼上題目文字，或直接貼上截圖" data-testid="code-problem" />
+        <div className="mt-4 flex flex-wrap items-end gap-3">
+          <div className="w-40">
+            <label className="label" htmlFor="code-lang">程式語言</label>
             <select id="code-lang" className="field" value={language} onChange={(e) => onLanguage(e.target.value as CodeLanguage)}>
-              {LANGS.map((l) => (
+              {CODE_LANGS.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.label}
                 </option>
@@ -77,7 +72,7 @@ export function CodePanel({
             </select>
           </div>
           <button
-            className="btn btn-brass w-full"
+            className="btn btn-hi"
             disabled={text.trim().length < 5}
             onClick={() => {
               setErr(null);
@@ -85,10 +80,10 @@ export function CodePanel({
             }}
             data-testid="code-submit"
           >
-            產生解題提示
+            看解題提示
           </button>
-          <label className="btn btn-ghost w-full cursor-pointer">
-            {busy ? "讀取截圖中…" : "上傳題目截圖"}
+          <label className="btn btn-line cursor-pointer has-[:focus-visible]:outline-3">
+            {busy ? "讀取中…" : "選擇截圖"}
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp"
@@ -101,22 +96,21 @@ export function CodePanel({
               }}
             />
           </label>
-          {card && (
-            <button className="w-full text-sm text-[#8b95a5] underline-offset-4 hover:underline" onClick={onClear}>
-              換下一題（清除目前題目）
-            </button>
-          )}
         </div>
+        <p className="mt-3 text-dim">只會讀你自己貼上的截圖。不能用在線上筆試或監考測驗。</p>
       </div>
-      <p className="text-xs text-[#6b7585]">截圖由你自己用系統截圖（Mac：⌘⇧4；Windows：Win+Shift+S）後貼上或上傳。本服務不會自動或連續擷取你的畫面，也不支援線上筆試或監考測驗代答。</p>
-      {err && <p className="text-rust" role="alert">{err}</p>}
+      {err && <p className="mt-3 text-bad" role="alert">{err}</p>}
       {problemRead && (
-        <div className="rounded border border-night-3 p-3 text-sm" data-testid="problem-read">
-          <p className="text-xs tracking-wider text-[#8b95a5]">從截圖讀到的題目{problemRead.confidence === "low" ? "（辨識把握低，請核對）" : ""}</p>
-          <p className="mt-1 whitespace-pre-wrap text-[#e9e4d8]">{problemRead.text}</p>
+        <details className="group rule mt-5 max-w-3xl" data-testid="problem-read" open={problemRead.confidence === "low"}>
+          <summary className="flex min-h-14 items-center font-bold">從截圖讀到的題目{problemRead.confidence === "low" ? "（看不太清楚，請核對）" : ""}<span aria-hidden className="display ml-auto pl-4 text-2xl transition-transform group-open:rotate-45">＋</span></summary>
+          <p className="whitespace-pre-wrap pb-4">{problemRead.text}</p>
+        </details>
+      )}
+      {card && (
+        <div className="mt-4">
+          <PromptCard key={card.id} card={card} mode={displayMode} onSolution={onSolution} codeLanguage={language} />
         </div>
       )}
-      {card ? <PromptCard key={card.id} card={card} mode={displayMode} onSolution={onSolution} codeLanguage={language} /> : <p className="text-[#8b95a5]">送出題目後，提示會依序出現：這題在考什麼、解法步驟、效率、邊界情況、思路講法。</p>}
     </div>
   );
 }

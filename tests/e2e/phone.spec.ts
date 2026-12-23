@@ -1,17 +1,16 @@
 // 完成條件 5：手機第二螢幕
 import { expect, test } from "@playwright/test";
-import { admin, createJobWithBank, inject, signUp, startLive } from "./helpers";
+import { admin, createJobWithBank, endLive, fault, inject, openView, signUp, startLive } from "./helpers";
 import { installFakeMedia } from "./audio";
 import { TECH } from "../fixtures/personas";
 
 test("一次性配對碼連結、不需登入、提示卡同步；配對碼用過或過期即失效", async ({ page, browser }) => {
-  page.on("dialog", (d) => void d.accept());
   await installFakeMedia(page, { other: "room", self: "room" });
   const { userId } = await signUp(page);
   const jobId = await createJobWithBank(page, { ...TECH, key: "tech" });
   const sessionId = await startLive(page, jobId);
 
-  await page.getByRole("tab", { name: "手機第二螢幕" }).click();
+  await openView(page, "接上手機");
   await page.getByTestId("create-pair").click();
   const code = (await page.getByTestId("pair-code").textContent())!.trim();
   expect(code).toMatch(/^\d{6}$/);
@@ -24,6 +23,7 @@ test("一次性配對碼連結、不需登入、提示卡同步；配對碼用�
   await expect(phone.getByTestId("phone-standby")).toBeVisible();
   await expect(phone.getByTestId("phone-conn")).toHaveAttribute("data-state", "open");
   expect(Date.now() - t0).toBeLessThan(5000); // PRD：掃碼後 5 秒內配對
+  await page.getByRole("button", { name: "回到提示" }).click();
   const cookies = await phoneCtx.cookies();
   expect(cookies.filter((c) => c.name.startsWith("sb-"))).toHaveLength(0); // 沒有登入
 
@@ -35,6 +35,15 @@ test("一次性配對碼連結、不需登入、提示卡同步；配對碼用�
   await expect(phone.getByTestId("prompt-card").getByTestId("card-first")).toHaveText(firstLine!, { timeout: 2000 });
   await inject(page, "other", "你為什麼想應徵藍鯨支付？");
   await expect(phone.getByTestId("prompt-card").getByTestId("card-question")).toContainText("為什麼想應徵藍鯨支付", { timeout: 3000 });
+
+  // 手機只看提示：沒有完整答案；AI 停了也不列出定稿答案全文
+  await expect(page.getByRole("button", { name: "看完整答案" })).toBeVisible();
+  await expect(phone.getByRole("button", { name: "看完整答案" })).toHaveCount(0);
+  await fault(page, "ai");
+  await inject(page, "other", "請說明一次你和同事意見不同的經驗，最後怎麼解決？");
+  await expect(phone.getByTestId("card-first")).toContainText("請看電腦上的定稿答案");
+  await expect(phone.getByTestId("finalized-list")).toHaveCount(0);
+  await fault(page, "ai", false);
 
   // 手機重新整理：沿用已換到的權杖，仍可觀看
   await phone.reload();
@@ -57,7 +66,7 @@ test("一次性配對碼連結、不需登入、提示卡同步；配對碼用�
   await admin().from("pairing_codes").delete().eq("code", expired);
 
   // 結束後手機顯示已結束
-  await page.getByTestId("end-live").click();
-  await expect(phone.getByText("這場面試協助已結束")).toBeVisible({ timeout: 10_000 });
+  await endLive(page);
+  await expect(phone.getByText("這場面試結束了")).toBeVisible({ timeout: 10_000 });
   await phoneCtx.close();
 });

@@ -92,64 +92,81 @@ export function PhoneViewer({ initialCode }: { initialCode: string }) {
 
   const current = cards.find((c) => c.id === currentId) ?? null;
 
+  // 換題時從大字看起。要用大括號：新版 Chrome 的 scrollTo 會回傳 Promise，直接回傳會被當成清理函式而出錯
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [currentId]);
+
   if (!token && !ended)
     return (
-      <main className="night min-h-dvh px-6 py-12">
-        <p className="serif text-xl font-bold text-[#fffaf0]">{BRAND.name}</p>
-        <h1 className="serif mt-8 text-3xl font-bold text-[#fffaf0]">手機第二螢幕</h1>
-        <p className="mt-3 text-[#a9b1bd]">輸入電腦上顯示的 6 位數配對碼。不需要登入。</p>
-        <form
-          className="mt-8 space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void claim(code);
-          }}
-        >
-          <input
-            className="field text-center font-mono text-3xl tracking-[0.4em]"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-            aria-label="配對碼"
-            data-testid="phone-code"
-          />
-          <button className="btn btn-brass w-full" disabled={code.length !== 6 || busy}>
-            {busy ? "配對中…" : "配對"}
-          </button>
-        </form>
-        {err && (
-          <p className="mt-4 text-rust" role="alert" data-testid="phone-error">
-            {err}
-          </p>
-        )}
+      <main id="main" className="night grid min-h-dvh content-center px-6 py-12">
+        <div className="mx-auto w-full max-w-sm">
+          <h1 className="title">輸入配對碼</h1>
+          <form
+            className="mt-6 space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void claim(code);
+            }}
+          >
+            <input
+              className="field text-center text-4xl font-bold tabular-nums tracking-[0.3em]"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="000000"
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+              aria-label="配對碼"
+              aria-invalid={err ? true : undefined}
+              data-testid="phone-code"
+            />
+            <button className="btn btn-hi w-full" disabled={code.length !== 6 || busy} aria-busy={busy}>
+              {busy ? "配對中…" : "配對"}
+            </button>
+          </form>
+          {err ? (
+            <p className="mt-4 text-bad" role="alert" data-testid="phone-error">
+              {err}
+            </p>
+          ) : (
+            <p className="mt-4 text-dim">電腦的面試畫面，按「更多」裡的「接上手機」就會看到。</p>
+          )}
+        </div>
       </main>
     );
 
   return (
-    <main className="night min-h-dvh px-5 pb-16 pt-4" data-testid="phone-viewer">
-      <div className="flex items-center justify-between text-xs text-[#8b95a5]">
-        <span className="serif text-base font-bold text-[#fffaf0]">{BRAND.name}</span>
-        <span data-testid="phone-conn" data-state={conn}>
-          {ended ? "面試已結束" : conn === "open" ? "已連線" : conn === "reconnecting" ? "重新連線中…" : "連線中…"}
-        </span>
-      </div>
-      {ended && <p className="mt-6 rounded border border-night-3 p-4 text-[#e9e4d8]">這場面試協助已結束，可以關閉這個頁面。</p>}
-      <div className="mt-6">
-        {current ? <PromptCard key={current.id} card={current} mode="points" compact /> : !ended && <p className="py-20 text-center text-[#8b95a5]" data-testid="phone-standby">已配對，待命中。提示會和電腦同步出現在這裡。</p>}
+    <main id="main" className="night flex min-h-dvh flex-col px-5 pb-[max(2rem,env(safe-area-inset-bottom))] pt-3" data-testid="phone-viewer">
+      <h1 className="sr-only">{BRAND.name} 手機畫面</h1>
+      <p className="text-dim" role="status" data-testid="phone-conn" data-state={conn}>
+        {ended ? "已結束" : conn === "open" ? "和電腦同步中" : conn === "reconnecting" ? "重新連線中…" : "連線中…"}
+      </p>
+      {ended && <p className="cue mt-4" data-len="mid">這場面試結束了，可以關掉這一頁。</p>}
+      <div className="mt-4 flex-1">
+        {current ? (
+          <PromptCard key={current.id} card={current} mode="points" />
+        ) : (
+          !ended && (
+            <p className="cue" data-testid="phone-standby">
+              等面試官問問題
+            </p>
+          )
+        )}
       </div>
       {cards.length > 1 && (
-        <ol className="mt-10 space-y-2 border-t border-night-3 pt-4 text-sm">
-          {[...cards].reverse().map((c) => (
-            <li key={c.id}>
-              <button className={`text-left ${c.id === currentId ? "text-[#fffaf0]" : "text-[#8b95a5]"}`} onClick={() => setCurrentId(c.id)}>
-                <span className={`src-${c.source} mr-2`}>●</span>
-                {c.question}
-              </button>
-            </li>
-          ))}
-        </ol>
+        <details className="group rule mt-10">
+          <summary className="flex min-h-14 items-center font-bold">前面問過的（{cards.length}）<span aria-hidden className="display ml-auto pl-4 text-2xl transition-transform group-open:rotate-45">＋</span></summary>
+          <ol className="pb-4">
+            {[...cards].reverse().map((c) => (
+              <li key={c.id}>
+                <button className={`flex min-h-11 w-full items-center py-1 text-left ${c.id === currentId ? "font-bold" : "text-dim"}`} aria-current={c.id === currentId ? "true" : undefined} onClick={() => setCurrentId(c.id)}>
+                  <span className="line-clamp-2">{c.question}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
     </main>
   );

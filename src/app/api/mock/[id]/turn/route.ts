@@ -1,4 +1,5 @@
 // 模擬面試的一輪：送出回答（或開場時不帶回答）→ 面試官的下一句（語音模式附合成語音）。
+import { sayError } from "@/core/say-error";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiUser } from "@/lib/auth";
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/mock/[id]/t
     if (s.status !== "active") return NextResponse.json({ error: "這場模擬面試已結束", done: true }, { status: 409 });
     return NextResponse.json(await runMockTurn(db, s, parsed.data));
   } catch (e) {
-    return NextResponse.json({ error: `面試官暫時沒有回應：${(e as Error).message}。可以再送一次。` }, { status: 503 });
+    return NextResponse.json({ error: sayError(e, "面試官暫時沒有回應，請再送一次。") }, { status: 503 });
   } finally {
     // 只放開自己的鎖：上一輪逾時被下一輪取代時，不會把下一輪的鎖清掉
     if (locked) await db.from("sessions").update({ turn_lock_at: null }).eq("id", id).eq("turn_lock_at", lockAt);

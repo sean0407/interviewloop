@@ -8,9 +8,12 @@ export async function GET(request: NextRequest) {
   const code = url.searchParams.get("code");
   const nextParam = url.searchParams.get("next") ?? "/app";
   const next = safeNext(nextParam);
-  if (!code) return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent("登入沒有完成，請再試一次")}`, url.origin));
+  if (!code) return NextResponse.redirect(new URL("/login?error=cancelled", url.origin));
   const supabase = await createClient();
   const { error } = await supabase.auth.exchangeCodeForSession(code);
-  if (error) return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent("登入失敗：" + error.message)}`, url.origin));
+  if (error) {
+    console.error("登入回呼失敗", error.message);
+    return NextResponse.redirect(new URL("/login?error=failed", url.origin));
+  }
   return NextResponse.redirect(new URL(next, url.origin));
 }

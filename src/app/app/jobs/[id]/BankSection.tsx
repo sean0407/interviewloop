@@ -1,8 +1,17 @@
 "use client";
-import { useState, useTransition, type ReactNode } from "react";
+// 準備頁的主體：左邊題目清單，右邊改答案，下面直接看到面試時的樣子。改了自動儲存。
+// 選到哪一題記在網址（?q=），手機按返回會回到清單。
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { T } from "@/copy/zh";
+import { attempt } from "@/components/attempt";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { CueView } from "@/components/CueView";
+import { cueFromAnswer } from "@/core/cue";
+import { answerDraft } from "@/lib/drafts";
 import { addQuestion, deleteQuestion, updateQuestion } from "../actions";
+import { GenerateBankButton } from "./JobControls";
 
 export type QuestionView = {
   id: string;
@@ -18,182 +27,340 @@ export type QuestionView = {
   origin: string;
 };
 
-const ORDER = ["intro", "behavioral", "professional", "situational", "reverse"];
+const OFFLINE = "連線中斷，還沒儲存。內容還在這裡，連線恢復後再按一次。";
+const FILTERS = ["all", "todo", "intro", "behavioral", "professional", "situational", "reverse"];
 
-export function BankSection({ jobId, questions, draftLimit, bankStatus, children }: { jobId: string; questions: QuestionView[]; draftLimit: number | null; bankStatus: string; children: ReactNode }) {
-  const [filter, setFilter] = useState<string>("all");
-  const shown = questions.filter((q) => filter === "all" || (filter === "finalized" ? q.status === "finalized" : q.category === filter));
+export function BankSection({ jobId, questions, draftLimit, bankStatus }: { jobId: string; questions: QuestionView[]; draftLimit: number | null; bankStatus: string }) {
+  const params = useSearchParams();
+  const [filter, setFilter] = useState("all");
+  const picked = questions.find((q) => q.id === params.get("q")) ?? null;
+  // 沒點清單、直接改右邊那一題時，記住是哪一題；定稿後不會自己跳走
+  const [touched, setTouched] = useState<string | null>(null);
+  const current = picked ?? questions.find((q) => q.id === touched) ?? questions.find((q) => q.status !== "finalized") ?? questions[0] ?? null;
   const finalized = questions.filter((q) => q.status === "finalized").length;
-  return (
-    <section aria-labelledby="bank-h" data-testid="bank">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="folio">Question bank</p>
-          <h2 id="bank-h" className="serif text-2xl font-bold">預測題庫與擬答</h2>
-          <p className="mt-1 text-sm text-ink-2">
-            {questions.length} 題・已定稿 {finalized} 題。定稿的答案是正式面試時提示卡的第一優先來源。
-          </p>
+  // 正在看的那一題留在清單裡，定稿後不會突然消失
+  const shown = questions.filter((q) => filter === "all" || (filter === "todo" ? q.status !== "finalized" || q.id === picked?.id : q.category === filter));
+
+  function open(id: string | null) {
+    const url = id ? `?q=${id}` : location.pathname;
+    // 從清單進到題目才多一筆返回紀錄；題目之間切換不堆疊
+    if (id && !picked) history.pushState(null, "", url);
+    else history.replaceState(null, "", url);
+    if (!matchMedia("(max-width: 63.99rem)").matches) return;
+    // 手機的清單和答案是兩個畫面：換過去時焦點也要跟著過去
+    requestAnimationFrame(() => {
+      if (id) document.getElementById("questions")?.scrollIntoView({ block: "start" });
+      const to = id ? document.getElementById("answer-title") : document.getElementById(`pick-${picked?.id}`);
+      to?.focus({ preventScroll: !!id });
+    });
+  }
+
+  if (!questions.length)
+    return (
+      <section aria-labelledby="bank-h" data-testid="bank">
+        <h2 id="bank-h" className="title">面試官可能會問什麼？</h2>
+        <p className="mt-2 max-w-[32em]">依你的履歷和這份職缺，整理出題目和答案草稿。</p>
+        <div className="mt-5">
+          <GenerateBankButton jobId={jobId} hasBank={false} generating={bankStatus === "generating"} />
         </div>
-        {children}
+      </section>
+    );
+
+  return (
+    <section id="questions" aria-labelledby="bank-h" data-testid="bank" className="scroll-mt-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <h2 id="bank-h" className="title">題目</h2>
+        <p data-testid="bank-progress">
+          {questions.length} 題，已定稿 {finalized} 題
+        </p>
       </div>
-      {bankStatus === "generating" && <p className="mt-3 text-sm text-brass">題庫產生中…</p>}
+      <div className="mt-3 h-3 bg-paper-2" aria-hidden>
+        <div className="h-full origin-left bg-hi transition-transform duration-300" style={{ transform: `scaleX(${finalized / questions.length})` }} />
+      </div>
       {draftLimit != null && questions.length > draftLimit && (
-        <p className="mt-3 rounded border border-brass/40 bg-brass/5 p-3 text-sm">
-          免費方案只顯示前 {draftLimit} 題的完整擬答。<Link href="/pricing" className="underline">看方案</Link>
+        <p className="note mt-4">
+          免費方案只看得到前 {draftLimit} 題的答案草稿。<Link href="/pricing" className="link">看剩餘時間與方案</Link>
         </p>
       )}
-      {questions.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-2 text-sm" role="tablist" aria-label="篩選題目">
-          {["all", "finalized", ...ORDER].map((k) => (
-            <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} className={`rounded-full border px-3 py-1 ${filter === k ? "border-ink bg-ink text-chalk" : "border-rule hover:border-ink-2"}`}>
-              {k === "all" ? "全部" : k === "finalized" ? "已定稿" : T.qCategory[k]}
-            </button>
-          ))}
+
+      <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-8 lg:grid-cols-[minmax(17rem,4fr)_minmax(0,6fr)]">
+        <div className={picked ? "hidden lg:block" : ""}>
+          <label className="sr-only" htmlFor="q-filter">篩選題目</label>
+          <select id="q-filter" className="field" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            {FILTERS.map((k) => (
+              <option key={k} value={k}>
+                {k === "all" ? "全部題目" : k === "todo" ? "未定稿" : T.qCategory[k]}（{questions.filter((q) => k === "all" || (k === "todo" ? q.status !== "finalized" : q.category === k)).length}）
+              </option>
+            ))}
+          </select>
+          <ol className="mt-4 lg:max-h-[70vh] lg:overflow-y-auto">
+            {shown.map((q) => (
+              <li key={q.id} data-testid="question" data-status={q.status}>
+                <button id={`pick-${q.id}`} className={`line ${q.id === current?.id ? "lg:bg-paper-2" : ""}`} aria-current={q.id === current?.id ? "true" : undefined} onClick={() => open(q.id)}>
+                  <span className={`line-clamp-3 min-w-0 flex-1 px-1 ${q.id === current?.id ? "lg:font-bold" : ""}`}>{q.text}</span>
+                  <span className="shrink-0 whitespace-nowrap pr-1 text-sm">{q.status === "finalized" ? <mark className="font-bold">已定稿</mark> : "未定稿"}</span>
+                </button>
+              </li>
+            ))}
+            {shown.length === 0 && <li className="rule py-6">{filter === "todo" ? "全部都定稿了。" : "這一類沒有題目。"}</li>}
+          </ol>
+          <AddQuestion jobId={jobId} onAdded={() => setFilter("all")} />
+          <div className="mt-3">
+            <GenerateBankButton jobId={jobId} hasBank generating={bankStatus === "generating"} />
+          </div>
         </div>
-      )}
-      <ol className="mt-4 space-y-3">
-        {shown.map((q) => (
-          <QuestionItem key={q.id} q={q} />
-        ))}
-      </ol>
-      <AddQuestion jobId={jobId} />
+        {current && (
+          <div className={picked ? "" : "hidden lg:block"}>
+            <button className="link mb-2 lg:hidden" onClick={() => open(null)}>回題目清單</button>
+            <Answer key={current.id} q={current} next={nextOf(questions, current)} onOpen={open} onTouch={() => setTouched(current.id)} />
+          </div>
+        )}
+      </div>
     </section>
   );
 }
 
-function QuestionItem({ q }: { q: QuestionView }) {
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(q.draft ?? "");
-  const [pending, start] = useTransition();
+/** 下一題：往後找第一個還沒定稿的，找不到再從頭找 */
+function nextOf(all: QuestionView[], cur: QuestionView): string | null {
+  const i = all.findIndex((q) => q.id === cur.id);
+  return [...all.slice(i + 1), ...all.slice(0, i)].find((q) => q.status !== "finalized")?.id ?? null;
+}
+
+const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+
+function Answer({ q, next, onOpen, onTouch }: { q: QuestionView; next: string | null; onOpen: (id: string | null) => void; onTouch: () => void }) {
+  const [opened] = useState({ draft: q.draft ?? "", points: q.keyPoints.join("\n") }); // 打開時的內容，可以還原
+  const [draft, setDraft] = useState(opened.draft);
+  const [points, setPoints] = useState(opened.points);
+  const [save, setSave] = useState<"idle" | "dirty" | "saving" | "saved" | "error">("idle");
   const [err, setErr] = useState<string | null>(null);
+  const [pending, start] = useTransition();
   const finalized = q.status === "finalized";
+  const cue = cueFromAnswer(draft.trim(), lines(points));
+
+  /** 存不進去的內容直接說哪裡超過，不偷偷截斷 */
+  function problem(now: { draft: string; points: string }): string | null {
+    const p = lines(now.points);
+    if (now.draft.length > 5000) return `答案太長，請刪掉 ${now.draft.length - 5000} 個字。`;
+    if (p.length > 8) return `重點最多 8 行，現在有 ${p.length} 行。`;
+    if (p.some((x) => x.length > 300)) return "有一行重點超過 300 字，請縮短或分成兩行。";
+    if (finalized && !now.draft.trim()) return "已定稿的答案不能是空的。不用這題的話，請先取消定稿。";
+    return null;
+  }
+
+  // 自動儲存：停筆 0.8 秒、離開欄位或換題時送出；一次只送一筆，後面的等前一筆回來再送最新內容
+  const latest = useRef(opened);
+  const stored = useRef(opened);
+  const busy = useRef<Promise<boolean> | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  async function flush(): Promise<boolean> {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    if (busy.current) await busy.current;
+    const now = latest.current;
+    if (now.draft === stored.current.draft && now.points === stored.current.points) {
+      answerDraft.saved(q.id, now);
+      return true;
+    }
+    const bad = problem(now);
+    if (bad) {
+      setErr(bad);
+      setSave("error");
+      return false;
+    }
+    setSave("saving");
+    busy.current = attempt(() => updateQuestion(q.id, { draft: now.draft, key_points: lines(now.points) }), OFFLINE)
+      .then((r) => {
+        if (!r.error) {
+          stored.current = now;
+          answerDraft.saved(q.id, now);
+        }
+        setErr(r.error);
+        setSave(r.error ? "error" : latest.current === now ? "saved" : "dirty");
+        return !r.error;
+      });
+    const ok = await busy.current;
+    busy.current = null;
+    return ok;
+  }
+  function edit(patch: Partial<{ draft: string; points: string }>) {
+    latest.current = { ...latest.current, ...patch };
+    answerDraft.write(q.id, latest.current); // 沒存成功就換題、離開或重新整理，回來時還在
+    onTouch();
+    if (patch.draft != null) setDraft(patch.draft);
+    if (patch.points != null) setPoints(patch.points);
+    setSave("dirty");
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), 800);
+  }
+  const flushRef = useRef(flush);
+  useEffect(() => {
+    flushRef.current = flush;
+  });
+  const editRef = useRef(edit);
+  useEffect(() => {
+    editRef.current = edit;
+  });
+  useEffect(() => {
+    const kept = answerDraft.read(q.id);
+    if (!kept) return;
+    const id = requestAnimationFrame(() => editRef.current(kept));
+    return () => cancelAnimationFrame(id);
+  }, [q.id]);
+  useEffect(() => {
+    // 還沒存完就關掉分頁時，讓瀏覽器先問一聲
+    const warn = (e: BeforeUnloadEvent) => {
+      if (latest.current.draft !== stored.current.draft || latest.current.points !== stored.current.points) e.preventDefault();
+    };
+    addEventListener("beforeunload", warn);
+    return () => {
+      removeEventListener("beforeunload", warn);
+      void flushRef.current();
+    };
+  }, []);
+
   return (
-    <li className={`panel overflow-hidden ${finalized ? "border-l-4 !border-l-pine" : ""}`} data-testid="question" data-status={q.status}>
-      <button className="flex w-full flex-col items-start justify-between gap-2 p-4 text-left sm:flex-row sm:gap-4" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>
-          <span className="text-xs text-muted">{T.qCategory[q.category]}{q.origin === "live_asked" ? "・正式面試被問到" : ""}</span>
-          <span className="mt-0.5 block font-semibold leading-7">{q.text}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-2">
-          {q.confidence && <span className="tag text-brass">{T.confidence[q.confidence].split("，")[0]}</span>}
-          {finalized ? <span className="tag text-pine">已定稿</span> : <span className="tag text-muted">擬答</span>}
-        </span>
-      </button>
-      {open && (
-        <div className="space-y-4 border-t border-rule px-4 pb-4 pt-3 text-sm">
-          {q.why && (
-            <p>
-              <span className="label inline">為什麼會問：</span>
-              {q.why}
-            </p>
-          )}
-          {q.keyPoints.length > 0 && (
-            <div>
-              <h4 className="label">回答重點</h4>
-              <ul className="list-disc space-y-1 pl-5">
-                {q.keyPoints.map((k, i) => (
-                  <li key={i}>{k}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div>
-            <h4 className="label">擬答</h4>
-            {q.draft == null ? (
-              <p className="text-muted">此方案未開放這題的完整擬答。</p>
-            ) : editing ? (
-              <textarea className="field leading-7" rows={8} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="編輯擬答" />
+    <article data-testid="answer" data-status={q.status}>
+      <h3 id="answer-title" tabIndex={-1} className="display text-2xl outline-none lg:text-3xl">{q.text}</h3>
+      {q.origin === "live_asked" && <p className="mt-2 font-bold">正式面試被問過</p>}
+
+      {q.confidence && q.confidence !== "high" && !finalized && <p className="mt-2 font-bold">{T.confidence[q.confidence]}</p>}
+
+      {q.draft == null ? (
+        <p className="note mt-5">這題的答案草稿不在免費方案裡。</p>
+      ) : (
+        <>
+          <label className="label mt-5" htmlFor={`d-${q.id}`}>你的答案</label>
+          <textarea id={`d-${q.id}`} className="field text-lg [field-sizing:content] min-h-40" rows={5} maxLength={5000} value={draft} placeholder="用你平常講話的方式寫" onChange={(e) => edit({ draft: e.target.value })} onBlur={() => void flush()} />
+          <label className="label mt-4" htmlFor={`p-${q.id}`}>重點（一行一個）</label>
+          <textarea id={`p-${q.id}`} className="field [field-sizing:content] min-h-24" rows={3} value={points} onChange={(e) => edit({ points: e.target.value })} onBlur={() => void flush()} />
+
+          {q.missingFacts.length > 0 && !finalized && <Facts facts={q.missingFacts} onAdd={(t) => edit({ draft: `${draft.trimEnd()}${draft.trim() ? "\n" : ""}${t}` })} />}
+
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            {finalized ? (
+              <>
+                {next && <button className="btn btn-hi" onClick={() => onOpen(next)}>下一題</button>}
+                <button className="btn btn-line" disabled={pending} aria-busy={pending} onClick={() => { onTouch(); start(async () => setErr((await attempt(() => updateQuestion(q.id, { status: "draft" }), OFFLINE)).error)); }}>取消定稿</button>
+              </>
             ) : (
-              <p className="whitespace-pre-wrap leading-7">{q.draft || <span className="text-muted">（素材不足，請先補充下面的事實，再自己寫下答案）</span>}</p>
+              <>
+                <button
+                  className="btn btn-hi"
+                  disabled={pending || !draft.trim()}
+                  aria-busy={pending}
+                  onClick={() => {
+                    onTouch();
+                    start(async () => {
+                      if (!(await flush())) return;
+                      setErr((await attempt(() => updateQuestion(q.id, { status: "finalized" }), OFFLINE)).error);
+                    });
+                  }}
+                >
+                  定稿
+                </button>
+                {next && <button className="btn btn-line" onClick={() => onOpen(next)}>先跳過</button>}
+              </>
             )}
+            <span className="text-muted" role="status" data-testid="save-state">
+              {save === "saving" || save === "dirty" ? "儲存中…" : save === "saved" ? "已儲存" : ""}
+            </span>
+            {save === "error" && <button className="link" onClick={() => void flush()}>儲存</button>}
+            {(draft !== opened.draft || points !== opened.points) && <button className="link" onClick={() => edit(opened)}>還原</button>}
           </div>
-          {q.confidence && <p className="text-brass">{T.confidence[q.confidence]}</p>}
-          {q.missingFacts.length > 0 && (
-            <div className="rounded border border-brass/40 bg-brass/5 p-3">
-              <h4 className="label text-brass">需要你補充的事實</h4>
-              <ul className="list-disc space-y-1 pl-5">
-                {q.missingFacts.map((m, i) => (
-                  <li key={i}>{m}</li>
-                ))}
-              </ul>
+          {err && <p className="mt-3 text-bad" role="alert">{err}</p>}
+
+          {draft.trim() && (
+            <div className="night mt-8 p-5 sm:p-8" data-testid="cue-preview">
+              <p className="text-dim">{finalized ? "面試官問到這題時，你會看到" : "面試官問到這題時，你會看到（定稿後才標黃）"}</p>
+              <CueView small firstLine={cue.firstLine} points={cue.points} highlight={finalized} />
             </div>
           )}
-          {q.pitfalls.length > 0 && (
-            <p className="text-ink-2">
-              <span className="label inline">常見失分點：</span>
-              {q.pitfalls.join("；")}
-            </p>
-          )}
-          {err && <p className="text-rust">{err}</p>}
-          {q.draft != null && (
-            <div className="flex flex-wrap gap-2">
-              {editing ? (
-                <>
-                  <button
-                    className="btn btn-primary !min-h-9"
-                    disabled={pending}
-                    onClick={() =>
-                      start(async () => {
-                        const r = await updateQuestion(q.id, { draft });
-                        setErr(r.error);
-                        if (!r.error) setEditing(false);
-                      })
-                    }
-                  >
-                    儲存
-                  </button>
-                  <button className="btn btn-ghost !min-h-9" onClick={() => setEditing(false)}>取消</button>
-                </>
-              ) : (
-                <button className="btn btn-ghost !min-h-9" onClick={() => setEditing(true)}>編輯擬答</button>
-              )}
-              <button
-                className={`btn !min-h-9 ${finalized ? "btn-ghost" : "btn-brass"}`}
-                disabled={pending}
-                onClick={() =>
-                  start(async () => {
-                    const r = await updateQuestion(q.id, { status: finalized ? "draft" : "finalized", ...(editing ? { draft } : {}) });
-                    setErr(r.error);
-                    setEditing(false);
-                  })
-                }
-              >
-                {finalized ? "取消定稿" : "標記為定稿"}
-              </button>
-              <button
-                className="btn btn-danger !min-h-9"
-                disabled={pending}
-                onClick={() => {
-                  if (confirm("刪除這一題？")) start(() => deleteQuestion(q.id));
-                }}
-              >
-                刪除
-              </button>
-            </div>
-          )}
-        </div>
+        </>
       )}
-    </li>
+
+      <div className="mt-8">
+        {(q.why || q.pitfalls.length > 0) && (
+          <details className="group rule">
+            <summary className="flex min-h-14 items-center font-bold [&::-webkit-details-marker]:hidden">面試官想知道什麼<span aria-hidden className="display ml-auto text-2xl transition-transform group-open:rotate-45">＋</span></summary>
+            <div className="space-y-3 pb-5">
+              {q.why && <p>{q.why}</p>}
+              {q.pitfalls.length > 0 && <p>容易扣分：{q.pitfalls.join("；")}</p>}
+            </div>
+          </details>
+        )}
+        <div className="rule pt-4">
+          <ConfirmButton className="link text-bad" title="刪除這一題？" detail="題目和你寫的答案會一起刪除，無法復原。" yes="刪除" pendingText="刪除中…" testId="delete-question" onConfirm={async () => {
+            const r = await deleteQuestion(q.id);
+            if (r.error) return r;
+            latest.current = stored.current; // 刪掉的題目不用再存
+            answerDraft.forget(q.id);
+            onOpen(null);
+          }}>
+            刪除這一題
+          </ConfirmButton>
+        </div>
+      </div>
+    </article>
   );
 }
 
-function AddQuestion({ jobId }: { jobId: string }) {
+/** 答案裡缺的事實：在這裡填，按一下就接到答案後面 */
+function Facts({ facts, onAdd }: { facts: string[]; onAdd: (text: string) => void }) {
+  const [values, setValues] = useState<string[]>(() => facts.map(() => ""));
+  const [added, setAdded] = useState<number[]>([]);
+  const left = facts.map((f, i) => [f, i] as const).filter(([, i]) => !added.includes(i));
+  if (!left.length) return null;
+  return (
+    <div className="note mt-5 space-y-4" data-testid="missing-facts">
+      <p className="font-bold">補上這些，答案會更具體</p>
+      {left.map(([f, i]) => (
+        <form
+          key={i}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!values[i].trim()) return;
+            onAdd(values[i].trim());
+            setAdded((a) => [...a, i]);
+          }}
+        >
+          <label className="mb-1 block" htmlFor={`fact-${i}`}>{f}</label>
+          <div className="flex flex-wrap gap-2">
+            <input id={`fact-${i}`} className="field min-w-0 flex-1 basis-48" value={values[i]} onChange={(e) => setValues((v) => v.map((x, k) => (k === i ? e.target.value : x)))} />
+            <button className="btn shrink-0" disabled={!values[i].trim()}>加進答案</button>
+          </div>
+        </form>
+      ))}
+    </div>
+  );
+}
+
+function AddQuestion({ jobId, onAdded }: { jobId: string; onAdded: () => void }) {
   const [text, setText] = useState("");
+  const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (
     <form
-      className="mt-4 flex gap-2"
+      className="rule pt-4"
       onSubmit={(e) => {
         e.preventDefault();
         start(async () => {
-          await addQuestion(jobId, text);
-          setText("");
+          const r = await attempt(() => addQuestion(jobId, text), "連線中斷，還沒加入。請再按一次。");
+          setErr(r.error);
+          if (!r.error) {
+            setText("");
+            onAdded();
+          }
         });
       }}
     >
-      <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder="自己加一題（例如朋友說這家公司常問的題目）" aria-label="新增題目" />
-      <button className="btn btn-ghost shrink-0" disabled={pending || text.trim().length < 2}>新增</button>
+      <label className="label" htmlFor="new-q">自己加一題</label>
+      <div className="flex gap-2">
+        <input id="new-q" className="field min-w-0" value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
+        <button className="btn shrink-0" disabled={pending || text.trim().length < 2} aria-busy={pending}>加入</button>
+      </div>
+      {err && <p className="mt-2 text-bad" role="alert">{err}</p>}
     </form>
   );
 }

@@ -1,24 +1,70 @@
 "use client";
-import { useActionState, useState } from "react";
+import { arrows } from "@/components/arrows";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { createJob } from "../actions";
 import { T } from "@/copy/zh";
+import { newJobDraft } from "@/lib/drafts";
 
 const MAX = 10 * 1024 * 1024;
+type Mode = "upload" | "paste" | "existing";
+const MODE: Record<Mode, string> = { existing: "用上次的履歷", upload: "上傳檔案", paste: "貼上文字" };
 
-export function NewJobForm({ resumes }: { resumes: { id: string; name: string }[] }) {
+export function NewJobForm({ resumes, userId }: { resumes: { id: string; name: string }[]; userId: string }) {
   const [state, action, pending] = useActionState(createJob, { error: null as string | null });
-  const [mode, setMode] = useState<"upload" | "paste" | "existing">(resumes.length ? "existing" : "upload");
-  const [fileErr, setFileErr] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>(resumes.length ? "existing" : "upload");
+  const [file, setFile] = useState<File | null>(null);
+  const [over, setOver] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const tooBig = file && file.size > MAX ? `這個檔案 ${(file.size / 1024 / 1024).toFixed(1)} MB，上限是 10 MB。請壓縮，或改用貼上文字。` : null;
+
+  // 填到一半離開或重新整理，回來時內容還在（只存在這個分頁、只給同一個帳號；檔案要重新選）
+  useEffect(() => {
+    const saved = newJobDraft.read(userId);
+    if (!saved) return;
+    const fill = () => {
+      for (const [k, v] of Object.entries(saved)) {
+        const el = form.current?.elements.namedItem(k);
+        if ((el instanceof HTMLInputElement && !["hidden", "file", "radio"].includes(el.type)) || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) el.value = v;
+      }
+    };
+    const id = requestAnimationFrame(() => {
+      if (saved.resume_mode === "paste" || saved.resume_mode === "upload" || (saved.resume_mode === "existing" && resumes.length)) setMode(saved.resume_mode as Mode);
+      requestAnimationFrame(fill); // 等履歷欄位依選項換好再填
+    });
+    return () => cancelAnimationFrame(id);
+  }, [resumes.length, userId]);
+  useEffect(() => {
+    if (state.error) newJobDraft.sent(false);
+  }, [state]);
+  function remember() {
+    const now = Object.fromEntries([...new FormData(form.current!)].filter((e): e is [string, string] => typeof e[1] === "string"));
+    newJobDraft.write(userId, { ...newJobDraft.read(userId), ...now });
+  }
+
   return (
-    <form action={action} className="panel mt-8 space-y-6 p-6">
-      <div className="grid gap-4 md:grid-cols-2">
+    <form
+      ref={form}
+      className="mt-8 grid gap-x-12 gap-y-8 lg:grid-cols-2"
+      method="post" // 程式還沒載完就按送出時，內容不會跑到網址上
+      onInput={remember}
+      onSubmit={(e) => {
+        // 自己送出：用 form 的 action 屬性時，送出後瀏覽器會清空所有欄位，出錯就得全部重填
+        e.preventDefault();
+        if (pending || tooBig) return;
+        const data = new FormData(e.currentTarget);
+        newJobDraft.sent(true);
+        startTransition(() => action(data));
+      }}
+    >
+      <div className="grid content-start gap-5 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor="company">公司</label>
-          <input id="company" name="company" className="field" required maxLength={100} />
+          <input id="company" name="company" className="field" required maxLength={100} autoComplete="off" />
         </div>
         <div>
           <label className="label" htmlFor="title">職稱</label>
-          <input id="title" name="title" className="field" required maxLength={100} />
+          <input id="title" name="title" className="field" required maxLength={100} autoComplete="off" />
         </div>
         <div>
           <label className="label" htmlFor="category">職務類別</label>
@@ -35,69 +81,70 @@ export function NewJobForm({ resumes }: { resumes: { id: string; name: string }[
             <option value="en">英文</option>
           </select>
         </div>
-        <div>
+        <div className="sm:col-span-2">
           <label className="label" htmlFor="interview_date">面試日期（選填）</label>
           <input id="interview_date" name="interview_date" type="date" className="field" />
         </div>
-      </div>
 
-      <fieldset className="rule pt-5">
-        <legend className="label">履歷</legend>
-        <div className="mb-3 flex flex-wrap gap-2 text-sm" role="radiogroup" aria-label="履歷來源">
-          {resumes.length > 0 && (
-            <button type="button" role="radio" aria-checked={mode === "existing"} onClick={() => setMode("existing")} className={`btn ${mode === "existing" ? "btn-primary" : "btn-ghost"} !min-h-9`}>
-              用已上傳的履歷
-            </button>
-          )}
-          <button type="button" role="radio" aria-checked={mode === "upload"} onClick={() => setMode("upload")} className={`btn ${mode === "upload" ? "btn-primary" : "btn-ghost"} !min-h-9`}>
-            上傳檔案
-          </button>
-          <button type="button" role="radio" aria-checked={mode === "paste"} onClick={() => setMode("paste")} className={`btn ${mode === "paste" ? "btn-primary" : "btn-ghost"} !min-h-9`}>
-            貼上文字
-          </button>
-        </div>
-        <input type="hidden" name="resume_mode" value={mode} />
-        {mode === "existing" && (
-          <select name="resume_id" className="field" aria-label="選擇履歷">
-            {resumes.map((r) => (
-              <option key={r.id} value={r.id}>{r.name}</option>
+        <fieldset className="min-w-0 sm:col-span-2">
+          <legend className="label">履歷</legend>
+          <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" onKeyDown={arrows} aria-label="履歷來源">
+            {(Object.keys(MODE) as Mode[]).filter((m) => m !== "existing" || resumes.length).map((m) => (
+              <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => { if (m !== mode) setFile(null); setMode(m); requestAnimationFrame(remember); }} className="choice">
+                {MODE[m]}
+              </button>
             ))}
-          </select>
-        )}
-        {mode === "upload" && (
-          <div>
-            <input
-              name="resume_file"
-              type="file"
-              accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
-              className="field"
-              aria-label="履歷檔案"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                setFileErr(f && f.size > MAX ? `檔案 ${(f.size / 1024 / 1024).toFixed(1)} MB，超過 10 MB 上限。請壓縮或改用貼上文字。` : null);
-              }}
-            />
-            <p className="mt-1 text-xs text-muted">支援 PDF、DOCX、純文字，上限 10 MB。</p>
-            {fileErr && <p role="alert" className="mt-1 text-sm text-rust">{fileErr}</p>}
           </div>
-        )}
-        {mode === "paste" && <textarea name="resume_text" rows={10} className="field font-mono text-sm" placeholder="把履歷內容貼在這裡" aria-label="履歷文字" />}
-      </fieldset>
+          <input type="hidden" name="resume_mode" value={mode} />
+          {mode === "existing" && (
+            <select name="resume_id" className="field" aria-label="選擇履歷">
+              {resumes.map((r) => (
+                <option key={r.id} value={r.id}>{r.name}</option>
+              ))}
+            </select>
+          )}
+          {mode === "upload" && (
+            <label
+              className={`flex min-h-32 cursor-pointer flex-col items-center justify-center gap-1 border-2 border-dashed border-ink p-4 text-center transition-colors has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-3 ${over ? "bg-hi" : file ? "bg-paper-2" : ""}`}
+              onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+              onDragLeave={() => setOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setOver(false);
+                if (!e.dataTransfer.files.length || !fileInput.current) return;
+                fileInput.current.files = e.dataTransfer.files;
+                setFile(e.dataTransfer.files[0]);
+              }}
+            >
+              <span className="font-bold">{file ? file.name : "選擇檔案，或拖到這裡"}</span>
+              <span className="text-muted">{file ? "按一下換檔案" : "PDF、Word、純文字，10 MB 以內"}</span>
+              <input
+                ref={fileInput}
+                name="resume_file"
+                type="file"
+                accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+                className="sr-only"
+                aria-label="履歷檔案"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+          )}
+          {tooBig && mode === "upload" && <p role="alert" className="mt-2 text-bad">{tooBig}</p>}
+          {mode === "paste" && <textarea name="resume_text" rows={8} className="field" aria-label="履歷文字" />}
+        </fieldset>
+      </div>
 
-      <div className="rule pt-5">
+      <div className="flex flex-col">
         <label className="label" htmlFor="jd_text">職缺描述（JD）</label>
-        <textarea id="jd_text" name="jd_text" rows={10} className="field text-sm" required placeholder="貼上職缺頁面的工作內容、必要條件與加分條件" />
-      </div>
-      <div>
-        <label className="label" htmlFor="notes">備註（選填）</label>
-        <input id="notes" name="notes" className="field" maxLength={500} />
+        <textarea id="jd_text" name="jd_text" rows={12} className="field flex-1" required minLength={10} maxLength={20000} placeholder="把職缺頁面整段貼上來" />
       </div>
 
-      {state.error && <p role="alert" className="text-sm text-rust">{state.error}</p>}
-      <div className="flex justify-end">
-        <button className="btn btn-primary" disabled={pending || !!fileErr}>
-          {pending ? "解析中…" : "建立並解析"}
+      <div className="lg:col-span-2">
+        {state.error && !pending && <p role="alert" className="note note-bad mb-4">{state.error}</p>}
+        <button className="btn btn-hi w-full sm:w-auto" disabled={pending || !!(tooBig && mode === "upload")} aria-busy={pending}>
+          {pending ? "正在讀履歷和職缺…" : "建立職缺"}
         </button>
+        <span role="status" className="mt-3 block empty:hidden">{pending ? "需要一點時間，請留在這一頁。" : ""}</span>
       </div>
     </form>
   );

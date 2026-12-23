@@ -80,5 +80,5 @@ overall 為五個面向的平均四捨五入。`;
 
 export const REPORT_TASK = `依評分表為這場面試評分並給回饋：
 - perQuestion：逐題，question、testing（在考什麼）、covered（答到的）、missed（漏掉的）、quote（必須逐字複製逐字稿中候選人說的一段原文）、rewrite（改寫後的示範版本，只能使用候選人提過或履歷中的事實）。
-- nextSteps：剛好 3 個最該改的地方，各配一題可以立即重練的題目（retryQuestion）。
+- nextSteps：剛好 3 個最該改的地方，各配一題可以立即重練的題目（retryQuestion，三題不要重複）。question 與 retryQuestion 只寫題目本身，不含問候或「下一題」這類過場。
 - englishIssues：英文面試時列出用字與文法問題，中文面試為空陣列。`;

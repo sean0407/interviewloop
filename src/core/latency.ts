@@ -22,8 +22,8 @@ export function latencyStat(values: number[]): LatencyStat {
 export type LatencyTarget = { key: string; metric: string; label: string; prd: string; p50: number | null; p95: number | null; filter?: (meta: Record<string, unknown>) => boolean };
 
 export const LATENCY_TARGETS: LatencyTarget[] = [
-  { key: "live_generated", metric: "card_first_ms", label: "即時協助：問完到提示卡第一行（當場生成）", prd: "6.8", p50: 2000, p95: 4000, filter: (m) => m.source !== "finalized" },
-  { key: "live_finalized", metric: "card_first_ms", label: "即時協助：命中定稿答案", prd: "6.8", p50: 1000, p95: 1000, filter: (m) => m.source === "finalized" },
+  { key: "live_generated", metric: "card_first_ms", label: "面試提示：問完到提示卡第一行（當場生成）", prd: "6.8", p50: 2000, p95: 4000, filter: (m) => m.source !== "finalized" },
+  { key: "live_finalized", metric: "card_first_ms", label: "面試提示：命中定稿答案", prd: "6.8", p50: 1000, p95: 1000, filter: (m) => m.source === "finalized" },
   { key: "mock_voice", metric: "mock_voice_reply_ms", label: "語音模擬：停止說話到聽到面試官第一個音", prd: "6.4", p50: 1500, p95: 3000 },
   { key: "mock_turn", metric: "mock_turn_ms", label: "模擬面試：伺服器處理每一輪（參考）", prd: "—", p50: null, p95: null },
 ];

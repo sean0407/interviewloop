@@ -5,7 +5,8 @@
 export type SourceKind = "tab" | "device" | "none";
 export type CaptureSource = { kind: SourceKind; deviceId?: string };
 
-export class CaptureError extends Error {}
+import { UserError } from "@/core/say-error";
+export class CaptureError extends UserError {}
 
 export async function listInputs(): Promise<MediaDeviceInfo[]> {
   const all = await navigator.mediaDevices.enumerateDevices();
@@ -79,7 +80,8 @@ export class ChannelCapture {
       const name = (e as DOMException)?.name;
       if (name === "NotAllowedError") throw new CaptureError(src.kind === "tab" ? "你取消了分享，或瀏覽器沒有分享權限。" : "瀏覽器沒有麥克風權限。請在網址列左側的權限設定允許麥克風。");
       if (name === "NotFoundError" || name === "OverconstrainedError") throw new CaptureError("找不到這個音訊裝置，請重新選擇。");
-      throw new CaptureError(`無法開始擷取聲音：${(e as Error).message}`);
+      console.error(e);
+      throw new CaptureError("收不到這個來源，請換一個再試。");
     }
     if (replaced()) {
       stream.getTracks().forEach((t) => t.stop());

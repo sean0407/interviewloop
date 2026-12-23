@@ -1,5 +1,6 @@
 "use server";
 // 個人設定：提示顯示方式、英文面試的中文輔助、是否保存自己的錄音、使用規範確認。
+import { sayError } from "@/core/say-error";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -29,7 +30,7 @@ export async function acceptLiveRules(): Promise<{ error: string | null }> {
     .update({ live_rules_accepted_at: new Date().toISOString() })
     .eq("id", user.id)
     .is("live_rules_accepted_at", null);
-  return { error: error ? error.message : null };
+  return { error: error ? sayError(error, "沒有儲存成功，請再試一次。") : null };
 }
 
 async function merge(patch: Record<string, unknown>): Promise<{ error: string | null }> {
@@ -38,12 +39,12 @@ async function merge(patch: Record<string, unknown>): Promise<{ error: string | 
   // 以使用者自己的權限更新（列級安全性只允許改自己的 settings 欄位）
   const supabase = await createClient();
   const { data: cur, error: e1 } = await supabase.from("profiles").select("settings").eq("id", user.id).single();
-  if (e1) return { error: e1.message };
+  if (e1) return { error: sayError(e1, "沒有儲存成功，請再試一次。") };
   const { error } = await supabase
     .from("profiles")
     .update({ settings: { ...(cur.settings ?? {}), ...patch } })
     .eq("id", user.id);
-  if (error) return { error: error.message };
+  if (error) return { error: sayError(error, "沒有儲存成功，請再試一次。") };
   revalidatePath("/app/settings");
   return { error: null };
 }

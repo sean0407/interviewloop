@@ -1,6 +1,6 @@
 // 完成條件 13（以及 9 的「非管理者進不了管理頁」）：紀錄與管理頁
 import { expect, test } from "@playwright/test";
-import { admin, adminEmail, createInvite, createJobWithBank, endLive, inject, signUp, startLive, testLogin, uniqueEmail } from "./helpers";
+import { admin, adminEmail, confirm, createInvite, createJobWithBank, endLive, inject, signUp, startLive, testLogin, uniqueEmail } from "./helpers";
 import { installFakeMedia } from "./audio";
 import { TECH } from "../fixtures/personas";
 
@@ -21,7 +21,6 @@ test("非管理者進不了管理頁；未登入會被導向登入", async ({ pa
 test("每場即時協助與模擬都寫入延遲、用量、估算成本；管理頁：邀請碼、使用者方案與額度、花費上限、場次紀錄、候補名單", async ({ page, browser }) => {
   test.setTimeout(150_000);
   await installFakeMedia(page, { other: "speech", self: "room" });
-  page.on("dialog", (d) => void d.accept().catch(() => undefined));
   const { email, userId } = await signUp(page);
   const jobId = await createJobWithBank(page, { ...TECH, key: "tech" });
 
@@ -38,7 +37,7 @@ test("每場即時協助與模擬都寫入延遲、用量、估算成本；管�
   await page.getByTestId("mock-answer").fill("我在星河雲端科技負責訂單系統，把平均回應時間從 800ms 降到 250ms。");
   await page.getByTestId("mock-send").click();
   await expect(page.getByTestId("mock-chat").locator('[data-speaker="other"]')).toHaveCount(2);
-  await page.getByTestId("end-mock").click();
+  await confirm(page, "end-mock");
   await expect(page).toHaveURL(/\/app\/sessions\//, { timeout: 20_000 });
   const mockId = page.url().split("/app/sessions/")[1].split("?")[0];
 
@@ -55,10 +54,8 @@ test("每場即時協助與模擬都寫入延遲、用量、估算成本；管�
   const { data: live } = await db.from("sessions").select("usage").eq("id", liveId).single();
   expect(live!.usage.stt.length).toBeGreaterThan(0); // 語音辨識秒數也有記
 
-  // 候補名單
-  await page.goto("/pricing");
-  await page.locator('[data-testid="plan-card"][data-plan="monthly"]').getByTestId("waitlist-btn").click();
-  await expect(page.locator('[data-testid="plan-card"][data-plan="monthly"]').getByTestId("waitlist-done")).toBeVisible();
+  // 候補名單（早期登記的資料；現在畫面上已經沒有登記按鈕）
+  await db.from("waitlist").insert({ user_id: userId, plan_id: "monthly", note: "quota_live" }).throwOnError();
 
   // ---- 管理者 ----
   const ctx = await browser.newContext();
@@ -121,7 +118,7 @@ test("每場即時協助與模擬都寫入延遲、用量、估算成本；管�
   expect(days).toBeGreaterThan(29.9);
   expect(days).toBeLessThan(30.1);
   // 月訂 8 小時＋加 30 分鐘，扣掉剛剛用掉的
-  await expect(urow.getByTestId("user-remaining")).toContainText(/即時剩 5\d\d 分/);
+  await expect(urow.getByTestId("user-remaining")).toContainText(/面試提示剩 5\d\d 分/);
   // 手動指定到期日
   await urow.getByTestId("user-expires").fill("2027-01-31");
   await urow.getByTestId("user-save").click();

@@ -1,4 +1,5 @@
 "use server";
+import { sayError } from "@/core/say-error";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -15,14 +16,16 @@ import type { LlmUsage } from "@/core/pricing";
 import { prepGuard } from "@/server/prep-guard";
 
 const JobInput = z.object({
-  company: z.string().trim().min(1, "請填公司").max(100),
-  title: z.string().trim().min(1, "請填職稱").max(100),
-  category: z.enum(["tech", "marketing_sales", "finance_legal", "graduate"]),
-  language: z.enum(["zh", "en"]),
-  jd_text: z.string().trim().min(10, "請貼上職缺描述").max(20000),
+  company: z.string().trim().min(1, "請填公司").max(100, "公司名稱太長，請縮到 100 字以內。"),
+  title: z.string().trim().min(1, "請填職稱").max(100, "職稱太長，請縮到 100 字以內。"),
+  category: z.enum(["tech", "marketing_sales", "finance_legal", "graduate"], "請選職務類別"),
+  language: z.enum(["zh", "en"], "請選面試語言"),
+  jd_text: z.string().trim().min(10, "請貼上職缺描述").max(20000, "職缺描述太長，請縮到 20,000 字以內。"),
   interview_date: z.string().optional(),
-  notes: z.string().max(500).optional(),
+  notes: z.string().max(500, "備註太長，請縮到 500 字以內。").optional(),
 });
+
+const NOT_DELETED = "沒有刪除成功，請再試一次。";
 
 /** 執行準備流程；不論成功、失敗或轉頁，已經花掉的模型用量都會記下來 */
 async function withUsage<T>(userId: string, kind: "prep" | "bank", run: (usage: LlmUsage[]) => Promise<T>): Promise<T> {
@@ -43,13 +46,13 @@ type Member = Awaited<ReturnType<typeof requireProfile>>;
 async function createJobWith(user: Member["user"], profile: Member["profile"], form: FormData, usage: LlmUsage[]): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const parsed = JobInput.safeParse(Object.fromEntries(form));
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "欄位有誤" };
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "有欄位沒填好，請檢查公司、職稱和職缺描述。" };
   const input = parsed.data;
 
   const plans = await loadPlans(adminClient());
   const { count } = await supabase.from("jobs").select("id", { count: "exact", head: true });
   const can = canCreateJob({ profile, plans, now: new Date(), spend: { monthSpendUsd: 0, capTwd: 1, usdToTwd: 1, warnRatio: 1 }, jobsCount: count ?? 0 });
-  if (!can.ok) return { error: `${can.message}（可到方案頁查看）` };
+  if (!can.ok) return { error: `${can.message}` };
   const blocked = await prepGuard(adminClient(), user.id);
   if (blocked) return { error: blocked };
 
@@ -72,18 +75,18 @@ async function createJobWith(user: Member["user"], profile: Member["profile"], f
         name = file.name;
         filePath = `${user.id}/${randomUUID()}-${file.name.replace(/[^\w.\-]/g, "_")}`;
         const { error: upErr } = await supabase.storage.from("resumes").upload(filePath, buf, { contentType: file.type || "application/octet-stream" });
-        if (upErr) return { error: `上傳失敗：${upErr.message}` };
+        if (upErr) return { error: sayError(upErr, "檔案沒有上傳成功，請再試一次，或改用貼上文字。") };
       } else {
         text = String(form.get("resume_text") ?? "").trim();
       }
       if (text.length < 20) return { error: "履歷內容太短或讀不到文字（掃描檔請改用貼上文字）。" };
       const resumeParsed = await parseResumeText(text, usage);
       const { data: r, error } = await supabase.from("resumes").insert({ name, file_path: filePath, text, parsed: resumeParsed }).select("id").single();
-      if (error) return { error: error.message };
+      if (error) return { error: sayError(error, "沒有儲存成功，請再試一次。") };
       resumeId = r.id;
     }
   } catch (e) {
-    return { error: (e as Error).message };
+    return { error: sayError(e, "履歷沒有讀成功，請再按一次，或改用貼上文字。") };
   }
 
   // 職缺由伺服器建立（使用者不能直接寫入，方案的職缺數上限才不會被繞過）
@@ -103,12 +106,9 @@ async function createJobWith(user: Member["user"], profile: Member["profile"], f
     .select("id")
     .single();
   // 資料庫也會擋超過方案職缺數的建立（同時送出多個請求時）
-  if (error) return { error: /max_jobs/.test(error.message) ? "目前方案的目標職缺數已達上限（可到方案頁查看）" : error.message };
-  try {
-    await analyzeJob(adminClient(), job.id, user.id, usage);
-  } catch (e) {
-    return { error: `職缺已建立，但解析失敗：${(e as Error).message}` };
-  }
+  if (error) return { error: /max_jobs/.test(error.message) ? "職缺數已達上限，刪掉不用的職缺就能再新增。" : sayError(error, "職缺沒有建立成功，請再按一次。") };
+  // 比對失敗時照樣進到職缺頁（那裡可以再按一次比對）；停在表單會讓人重送、多出一個重複的職缺
+  await analyzeJob(adminClient(), job.id, user.id, usage).catch(() => undefined);
   redirect(`/app/jobs/${job.id}`);
 }
 
@@ -116,7 +116,7 @@ async function ownJob(jobId: string) {
   const { user } = await requireProfile();
   const supabase = await createClient();
   const { data } = await supabase.from("jobs").select("id").eq("id", jobId).maybeSingle();
-  if (!data) throw new Error("找不到這個目標職缺");
+  if (!data) throw new Error("找不到這個職缺");
   return { user, supabase };
 }
 
@@ -129,16 +129,21 @@ export async function generateBankAction(jobId: string): Promise<{ error: string
     revalidatePath(`/app/jobs/${jobId}`);
     return { error: null, count: r.count };
   } catch (e) {
-    return { error: `產生題庫失敗：${(e as Error).message}` };
+    return { error: sayError(e, "出題沒有成功，請再按一次。") };
   }
 }
 
-export async function reanalyzeAction(jobId: string) {
+export async function reanalyzeAction(jobId: string): Promise<{ error: string | null }> {
   const { user } = await ownJob(jobId);
   const blocked = await prepGuard(adminClient(), user.id);
-  if (blocked) throw new Error(blocked);
-  await withUsage(user.id, "prep", (usage) => analyzeJob(adminClient(), jobId, user.id, usage));
+  if (blocked) return { error: blocked };
+  try {
+    await withUsage(user.id, "prep", (usage) => analyzeJob(adminClient(), jobId, user.id, usage));
+  } catch (e) {
+    return { error: sayError(e, "這次沒有比對成功，請稍後再按一次。") };
+  }
   revalidatePath(`/app/jobs/${jobId}`);
+  return { error: null };
 }
 
 const QuestionPatch = z.object({
@@ -154,7 +159,7 @@ export async function updateQuestion(questionId: string, patch: z.infer<typeof Q
   const p = QuestionPatch.safeParse(patch);
   if (!p.success) return { error: "欄位有誤" };
   const { data, error } = await supabase.from("questions").update({ ...p.data, updated_at: new Date().toISOString() }).eq("id", questionId).select("id,job_id,text").single();
-  if (error || !data) return { error: error?.message ?? "找不到題目" };
+  if (error || !data) return { error: error ? sayError(error, "沒有儲存成功，請再試一次。") : "找不到這一題，請重新整理頁面。" };
   if (p.data.text) await refreshQuestionEmbedding(supabase, questionId, p.data.text);
   revalidatePath(`/app/jobs/${data.job_id}`);
   return { error: null };
@@ -174,18 +179,20 @@ export async function addQuestion(jobId: string, text: string, origin: "manual" 
     origin,
     sort: count ?? 0,
     embedding: toPgVector(embed(t)),
-    missing_facts: ["這題是你在面試中被問到的，請寫下你的回答並定稿"],
+    missing_facts: [],
   });
-  if (error) return { error: error.message };
+  if (error) return { error: sayError(error, "沒有儲存成功，請再試一次。") };
   revalidatePath(`/app/jobs/${jobId}`);
   return { error: null };
 }
 
-export async function deleteQuestion(questionId: string) {
+export async function deleteQuestion(questionId: string): Promise<{ error: string | null }> {
   await requireProfile();
   const supabase = await createClient();
-  const { data } = await supabase.from("questions").delete().eq("id", questionId).select("job_id").single();
+  const { data, error } = await supabase.from("questions").delete().eq("id", questionId).select("job_id").maybeSingle();
+  if (error) return { error: sayError(error, NOT_DELETED) };
   if (data) revalidatePath(`/app/jobs/${data.job_id}`);
+  return { error: null };
 }
 
 export async function updateResumeText(resumeId: string, jobId: string, text: string): Promise<{ error: string | null }> {
@@ -194,40 +201,46 @@ export async function updateResumeText(resumeId: string, jobId: string, text: st
   if (text.trim().length < 20) return { error: "履歷內容太短" };
   const blocked = await prepGuard(adminClient(), user.id);
   if (blocked) return { error: blocked };
-  const failed = await withUsage(user.id, "prep", async (usage) => {
-    const parsed = await parseResumeText(text, usage);
-    const { error } = await supabase.from("resumes").update({ text, parsed }).eq("id", resumeId);
-    if (error) return error.message;
-    await analyzeJob(adminClient(), jobId, user.id, usage);
-    return null;
-  });
-  if (failed) return { error: failed };
+  let saved = false;
+  try {
+    await withUsage(user.id, "prep", async (usage) => {
+      const parsed = await parseResumeText(text, usage);
+      const { error } = await supabase.from("resumes").update({ text, parsed }).eq("id", resumeId);
+      if (error) throw error;
+      saved = true;
+      await analyzeJob(adminClient(), jobId, user.id, usage);
+    });
+  } catch (e) {
+    return { error: sayError(e, saved ? "履歷存好了，但和職缺的比對沒有成功，請再按一次。" : "履歷沒有儲存成功，請再按一次。") };
+  }
   revalidatePath(`/app/jobs/${jobId}`);
   return { error: null };
 }
 
-/** 刪除整個目標職缺：場次、逐字稿、提示卡、題庫一併刪除（資料庫串聯刪除），錄音與只屬於此職缺的履歷檔案也刪除 */
+/** 刪除整個職缺：場次、逐字稿、提示卡、題庫一併刪除（資料庫串聯刪除），錄音與只屬於此職缺的履歷檔案也刪除 */
 // 刪除由伺服器執行（使用者不能直接刪資料表）：檔案與資料列一起刪，不會留下孤兒檔案。用量帳本不受影響。
-export async function deleteJob(jobId: string) {
+export async function deleteJob(jobId: string): Promise<{ error: string | null }> {
   const { user } = await ownJob(jobId);
   const db = adminClient();
   const { data: job } = await db.from("jobs").select("resume_id").eq("id", jobId).eq("user_id", user.id).single();
-  if (!job) throw new Error("找不到這個目標職缺");
+  if (!job) return { error: "找不到這個職缺，請重新整理頁面。" };
   const { data: sessions } = await db.from("sessions").select("id,status,recording_path").eq("job_id", jobId).eq("user_id", user.id);
   // 進行中的場次先結算，用量照常計入額度
   for (const s of sessions ?? []) if (s.status === "active") await endSession(db, s.id, 0);
   const recs = (sessions ?? []).map((s) => s.recording_path).filter(Boolean) as string[];
   if (recs.length) {
     const { error: rmErr } = await db.storage.from("recordings").remove(recs);
-    if (rmErr) throw new Error(`刪除錄音失敗：${rmErr.message}`);
+    if (rmErr) return { error: sayError(rmErr, NOT_DELETED) };
   }
   const { error } = await db.from("jobs").delete().eq("id", jobId).eq("user_id", user.id);
-  if (error) throw new Error(error.message);
+  if (error) return { error: sayError(error, NOT_DELETED) };
   if (job.resume_id) {
     const { count } = await db.from("jobs").select("id", { count: "exact", head: true }).eq("resume_id", job.resume_id);
-    if (!count) {
+    // 查不到數量（查詢失敗）時不刪，避免刪掉別的職缺還在用的履歷
+    if (count === 0) {
       const { data: r } = await db.from("resumes").select("file_path").eq("id", job.resume_id).eq("user_id", user.id).single();
-      if (r?.file_path) await db.storage.from("resumes").remove([r.file_path]);
+      // 履歷資料列使用者自己可以改，檔案只刪自己資料夾裡的
+      if (r?.file_path?.startsWith(`${user.id}/`) && !r.file_path.includes("..")) await db.storage.from("resumes").remove([r.file_path]);
       await db.from("resumes").delete().eq("id", job.resume_id).eq("user_id", user.id);
     }
   }

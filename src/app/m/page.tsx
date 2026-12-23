@@ -1,6 +1,6 @@
 import { PhoneViewer } from "./PhoneViewer";
 
-export const metadata = { title: "手機第二螢幕" };
+export const metadata = { title: "接上電腦" };
 
 export default async function PhonePage(props: PageProps<"/m">) {
   const sp = await props.searchParams;

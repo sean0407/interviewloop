@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { admin, createInvite, testLogin, uniqueEmail, writeTemp } from "./helpers";
 import { TECH } from "../fixtures/personas";
 
-test("準備流程：測試登入 → 邀請碼建立帳號 → 建立職缺 → 上傳履歷與貼 JD → 解析與契合度 → 題庫與擬答 → 編輯並定稿", async ({ page }) => {
+test("準備流程：測試登入 → 邀請碼建立帳號 → 建立職缺 → 上傳履歷與貼 JD → 解析與契合度 → 題目與答案 → 編輯並定稿", async ({ page }) => {
   const email = uniqueEmail("prep");
   const code = await createInvite();
   await testLogin(page, email);
@@ -15,7 +15,7 @@ test("準備流程：測試登入 → 邀請碼建立帳號 → 建立職缺 →
   await expect(page.getByTestId("live-remaining")).toHaveText("30 分鐘");
   await expect(page.getByTestId("mock-remaining")).toHaveText("60 分鐘");
 
-  await page.getByRole("link", { name: "新增目標職缺" }).first().click();
+  await page.getByRole("link", { name: "新增職缺" }).first().click();
   await page.getByLabel("公司").fill(TECH.company);
   await page.getByLabel("職稱").fill(TECH.title);
   await page.getByLabel("職務類別").selectOption("tech");
@@ -23,7 +23,7 @@ test("準備流程：測試登入 → 邀請碼建立帳號 → 建立職缺 →
   await page.getByLabel("履歷檔案").setInputFiles(writeTemp("resume.txt", TECH.resume));
   await page.getByLabel("職缺描述（JD）").fill(TECH.jd);
   const t0 = Date.now();
-  await page.getByRole("button", { name: "建立並解析" }).click();
+  await page.getByRole("button", { name: "建立職缺" }).click();
   await expect(page).toHaveURL(/\/app\/jobs\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   expect(Date.now() - t0).toBeLessThan(30_000); // PRD 6.2：30 秒內看到結構化結果
 
@@ -39,16 +39,19 @@ test("準備流程：測試登入 → 邀請碼建立帳號 → 建立職缺 →
   expect(n).toBeGreaterThanOrEqual(15);
   expect(n).toBeLessThanOrEqual(25);
 
-  // 編輯一題擬答並標記為定稿
-  const first = questions.first();
-  await first.getByRole("button").first().click();
-  await first.getByRole("button", { name: "編輯擬答" }).click();
-  await first.getByLabel("編輯擬答").fill("我是林小安，在星河雲端科技擔任後端工程師，把訂單系統的平均回應時間從 800ms 降到 250ms。");
-  await first.getByRole("button", { name: "儲存" }).click();
-  await expect(first).toContainText("降到 250ms");
-  await first.getByRole("button", { name: "標記為定稿" }).click();
+  // 改一題答案（自動儲存）並定稿
+  const ANSWER = "我是林小安，在星河雲端科技擔任後端工程師，把訂單系統的平均回應時間從 800ms 降到 250ms。";
+  await questions.first().click();
+  await page.getByLabel("你的答案").fill(ANSWER);
+  await expect(page.getByTestId("cue-preview")).toContainText("我是林小安"); // 面試時的樣子跟著變
+  await expect(page.getByTestId("save-state")).toHaveText("已儲存");
+  await page.getByRole("button", { name: "定稿", exact: true }).click();
   await expect(page.locator('[data-testid="question"][data-status="finalized"]')).toHaveCount(1);
   await expect(page.getByText("已定稿 1 題")).toBeVisible();
+  // 重新整理後答案還在
+  await page.reload();
+  await page.getByTestId("question").first().click();
+  await expect(page.getByLabel("你的答案")).toHaveValue(ANSWER);
 });
 
 test("沒有有效邀請碼無法建立帳號", async ({ page }) => {
@@ -60,18 +63,25 @@ test("沒有有效邀請碼無法建立帳號", async ({ page }) => {
   const expired = await createInvite(1, { expiresAt: "2020-01-01T00:00:00Z" });
   const used = await createInvite(1);
   await admin().from("invite_codes").update({ uses: 1 }).eq("code", used);
-  for (const c of ["NOPE-0000", disabled, expired, used]) {
+  for (const [c, why] of [["NOPE-0000", "有沒有打錯"], [disabled, "已經停用"], [expired, "已經過期"], [used, "已經用完"]]) {
     await page.goto("/invite");
     await expect(page.locator("p[role=alert]")).toHaveCount(0);
     await page.getByLabel("邀請碼").fill(c);
     await page.getByRole("button", { name: "建立帳號" }).click();
     await expect(page.locator("p[role=alert]")).toContainText("邀請碼無效");
+    await expect(page.locator("p[role=alert]")).toContainText(why);
+    await expect(page.getByLabel("邀請碼")).toHaveValue(c); // 輸錯不用整組重打
   }
   const { data } = await admin().from("profiles").select("id").eq("email", email);
   expect(data).toHaveLength(0);
   // 未建立帳號不能進入 /app
   await page.goto("/app");
   await expect(page).toHaveURL(/\/invite/);
+  // 用錯 Google 帳號登入時，可以登出再換一個
+  await page.getByRole("button", { name: "換一個帳號" }).click();
+  await expect(page).toHaveURL(/localhost:\d+\/$/);
+  await page.goto("/app");
+  await expect(page).toHaveURL(/\/login/);
 });
 
 test("未登入無法存取任何頁面", async ({ page }) => {
@@ -93,6 +103,6 @@ test("Google 登入按鈕已接好：按下後導向 Supabase 的 Google 授權�
     expect(req.url()).toContain("redirect_to=");
     expect(decodeURIComponent(req.url())).toContain("/auth/callback");
   } else {
-    await expect(page.getByRole("alert")).toContainText("Google 登入尚未設定");
+    await expect(page.getByRole("alert")).toContainText("Google 登入還沒設定好");
   }
 });

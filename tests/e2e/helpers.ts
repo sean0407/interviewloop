@@ -22,7 +22,7 @@ export async function createInvite(maxUses = 1, opts: { expiresAt?: string; disa
 
 export async function testLogin(page: Page, email: string, next = "/app") {
   await page.goto(`/login?next=${encodeURIComponent(next)}`);
-  await page.getByTestId("test-login").getByLabel("測試登入（虛構信箱）").fill(email);
+  await page.getByTestId("test-login").getByLabel("測試登入（只在開發環境出現）").fill(email);
   await page.getByRole("button", { name: "以測試帳號登入" }).click();
 }
 
@@ -56,7 +56,7 @@ export async function createJobWithBank(page: Page, persona: { company: string; 
   await paste.click();
   await page.getByLabel("履歷文字").fill(persona.resume);
   await page.getByLabel("職缺描述（JD）").fill(persona.jd);
-  await page.getByRole("button", { name: "建立並解析" }).click();
+  await page.getByRole("button", { name: "建立職缺" }).click();
   await expect(page).toHaveURL(/\/app\/jobs\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   await page.getByTestId("generate-bank").click();
   await expect(page.getByTestId("question").first()).toBeVisible({ timeout: 30_000 });
@@ -68,7 +68,7 @@ export async function finalizeQuestion(jobId: string, text: string) {
   if (error) throw error;
 }
 
-/** 進入即時協助：使用規範 → 設備測試（兩條聲音都選假裝置）→ 待命。回傳場次 id */
+/** 進入正式面試：使用規範 → 設備測試（兩條聲音都選假裝置）→ 待命。回傳場次 id */
 export async function startLive(page: Page, jobId: string, opts: { other?: "device" | "tab"; beforeStart?: (p: Page) => Promise<void> } = {}) {
   await page.goto(`/app/jobs/${jobId}/live`);
   await expect(page.locator('[data-testid="live-shell"][data-ready="1"]')).toBeVisible();
@@ -79,8 +79,8 @@ export async function startLive(page: Page, jobId: string, opts: { other?: "devi
   await expect(other.locator('option[value^="device:"]').first()).toBeAttached();
   await other.selectOption(opts.other === "tab" ? "tab" : "device:fake-other");
   await page.getByLabel("你的麥克風").selectOption("device:fake-self");
-  await expect(page.getByTestId("channel-other-state")).toHaveText("通過：收得到聲音", { timeout: 15_000 });
-  await expect(page.getByTestId("channel-self-state")).toHaveText("通過：收得到聲音", { timeout: 15_000 });
+  await expect(page.getByTestId("channel-other-state")).toHaveText("聽得到", { timeout: 15_000 });
+  await expect(page.getByTestId("channel-self-state")).toHaveText("聽得到", { timeout: 15_000 });
   if (opts.beforeStart) await opts.beforeStart(page);
   const resp = page.waitForResponse((r) => r.url().endsWith("/api/sessions") && r.request().method() === "POST");
   await page.getByTestId("start-live").click();
@@ -111,10 +111,23 @@ export function adminEmail() {
   return e;
 }
 
-/** 以按鈕結束即時協助並等到報告頁 */
+/** 按下會刪除或結束的按鈕，再按面板裡的確認 */
+export async function confirm(page: Page, testId: string) {
+  await page.getByTestId(testId).click();
+  await page.locator('dialog[open] [data-testid="confirm-yes"]').click();
+}
+
+/** 正式面試中，從「更多」打開一個畫面 */
+export async function openView(page: Page, name: "看定稿答案" | "程式題" | "接上手機" | "看逐字稿") {
+  await page.getByTestId("open-more").click();
+  await page.getByTestId("more-panel").getByRole("button", { name }).click();
+  await expect(page.getByTestId("more-panel")).toBeHidden();
+}
+
+/** 以按鈕結束正式面試並等到報告頁 */
 export async function endLive(page: Page) {
-  page.once("dialog", (d) => void d.accept().catch(() => undefined)); // 測試本身也可能已經在處理對話框
-  await page.getByTestId("end-live").click();
+  await page.getByTestId("open-more").click();
+  await confirm(page, "end-live");
   await expect(page).toHaveURL(/\/app\/sessions\//, { timeout: 20_000 });
   return page.url().split("/app/sessions/")[1].split("?")[0];
 }

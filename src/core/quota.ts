@@ -83,12 +83,12 @@ export function canStartSession(kind: "live" | "mock", input: QuotaInput): Decis
 
   if (kind === "live") {
     const remaining = liveRemainingSeconds(profile, plan);
-    if (remaining <= 0) return { ok: false, reason: "quota_live", plan, message: "即時協助的額度已用完。" };
+    if (remaining <= 0) return { ok: false, reason: "quota_live", plan, message: "面試提示的時間已用完。" };
     return { ok: true, plan, remainingSeconds: remaining, maxSessionSeconds: LIVE_SESSION_CAP_SECONDS };
   }
 
   const remaining = mockRemainingSeconds(profile, plan);
-  if (remaining != null && remaining <= 0) return { ok: false, reason: "quota_mock", plan, message: "模擬面試的額度已用完。" };
+  if (remaining != null && remaining <= 0) return { ok: false, reason: "quota_mock", plan, message: "模擬面試的時間已用完。" };
   if (plan.mock_sessions_per_7d != null && (input.mockSessionsLast7d ?? 0) >= plan.mock_sessions_per_7d) {
     return { ok: false, reason: "mock_weekly", plan, message: `${plan.name}方案每 7 天可練 ${plan.mock_sessions_per_7d} 場，這週已用完。` };
   }
@@ -103,7 +103,7 @@ export function canCreateJob(input: QuotaInput): { ok: boolean; message?: string
   const { planId } = effectivePlanId(input.profile, input.now);
   const plan = input.plans[planId] ?? input.plans["free"];
   if (plan.max_jobs != null && (input.jobsCount ?? 0) >= plan.max_jobs) {
-    return { ok: false, message: `${plan.name}方案最多 ${plan.max_jobs} 個目標職缺。` };
+    return { ok: false, message: `${plan.name}方案最多 ${plan.max_jobs} 個職缺。` };
   }
   return { ok: true };
 }

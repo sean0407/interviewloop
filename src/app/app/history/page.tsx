@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { T } from "@/copy/zh";
 import type { StoredReport } from "@/server/report";
 
-export const metadata = { title: "歷史紀錄" };
+export const metadata = { title: "紀錄" };
 
 export default async function HistoryPage(props: PageProps<"/app/history">) {
   await requireProfile("/app/history");
@@ -20,46 +20,58 @@ export default async function HistoryPage(props: PageProps<"/app/history">) {
     ["live", "正式面試"],
   ];
   return (
-    <main className="mx-auto max-w-5xl px-6 py-10">
-      <p className="folio">History</p>
-      <h1 className="serif mt-1 text-3xl font-bold">歷史紀錄</h1>
-      <nav className="mt-6 flex gap-2 text-sm" aria-label="篩選">
+    <main id="main" className="page">
+      <h1 className="title">紀錄</h1>
+      <nav className="mt-6 flex flex-wrap gap-2" aria-label="篩選">
         {tabs.map(([k, label]) => (
-          <Link key={label} href={k ? `/app/history?kind=${k}` : "/app/history"} className={`rounded-full border px-3 py-1 ${kind === k ? "border-ink bg-ink text-chalk" : "border-rule"}`} aria-current={kind === k ? "page" : undefined}>
+          <Link key={label} href={k ? `/app/history?kind=${k}` : "/app/history"} className="choice" aria-current={kind === k ? "page" : undefined}>
             {label}
           </Link>
         ))}
       </nav>
-      <ol className="mt-6 divide-y divide-rule border-y border-rule" data-testid="history-list">
+      <ol className="mt-8" data-testid="history-list">
         {(rows ?? []).map((s) => {
           const job = (Array.isArray(s.jobs) ? s.jobs[0] : s.jobs) as { company: string; title: string } | null;
           const report = s.report as StoredReport | null;
           const score = report?.ai?.overall;
-          const retry = (s.config as { singleQuestion?: string } | null)?.singleQuestion;
+          const cfg = s.config as { singleQuestion?: string; type?: string } | null;
+          const about = [
+            new Date(s.started_at).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }),
+            `${Math.max(1, Math.round((s.billable_seconds ?? 0) / 60))} 分鐘`,
+            s.kind === "mock" && cfg?.type ? T.mockType[cfg.type] : "",
+            s.mode === "voice" ? "語音" : "",
+            s.status === "active" ? "進行中" : "",
+          ].filter(Boolean);
           return (
             <li key={s.id} data-testid="history-row" data-kind={s.kind}>
-              <Link href={`/app/sessions/${s.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4 hover:bg-paper-2">
-                <span className={`stamp ${s.kind === "live" ? "text-pine" : "text-brass"}`} data-testid="history-kind">
-                  {T.sessionKind[s.kind]}
-                </span>
-                <span className="order-last min-w-0 basis-full sm:order-none sm:flex-1 sm:basis-0">
-                  <span className="block font-semibold">
-                    {job?.company}・{job?.title}
+              <Link href={`/app/sessions/${s.id}`} className="line">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-lg font-bold">
+                    {job?.company}　{job?.title}
                   </span>
-                  <span className="text-sm text-muted">
-                    {new Date(s.started_at).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}・{Math.max(1, Math.round((s.billable_seconds ?? 0) / 60))} 分鐘
-                    {s.kind === "mock" && (s.config as { type?: string })?.type ? `・${T.mockType[(s.config as { type: string }).type] ?? ""}` : ""}
-                    {s.mode === "voice" ? "・語音" : ""}
-                    {retry ? `・重練：${retry}` : ""}
-                    {s.status === "active" ? "・進行中" : ""}
+                  <span className="text-muted">
+                    <span data-testid="history-kind">{T.sessionKind[s.kind]}</span>，{about.join("，")}
                   </span>
+                  {cfg?.singleQuestion && <span className="line-clamp-2 text-muted">重練：{cfg.singleQuestion}</span>}
                 </span>
-                <span className="serif ml-auto text-2xl font-bold">{score ? `${score}／5` : s.report_status === "generating" ? "…" : "—"}</span>
+                {score != null ? (
+                  <span className="display shrink-0 text-3xl">
+                    {score}
+                    <span className="text-base">／5</span>
+                  </span>
+                ) : (
+                  s.report_status === "generating" && <span className="shrink-0 text-muted">整理中</span>
+                )}
               </Link>
             </li>
           );
         })}
-        {(rows ?? []).length === 0 && <li className="py-6 text-muted">還沒有任何場次。</li>}
+        {(rows ?? []).length === 0 && (
+          <li className="rule pt-6">
+            <p className="text-lg">{kind === "live" ? "還沒有正式面試的紀錄。" : "練習或面試過的場次會出現在這裡。"}</p>
+            <Link href="/app" className="btn mt-4">選一個職缺開始</Link>
+          </li>
+        )}
       </ol>
     </main>
   );

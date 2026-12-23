@@ -1,11 +1,10 @@
 // 完成條件 3 補充：預錄音訊實際流過「擷取 → 16 kHz 降頻 → 伺服器 → 假語音辨識 → 逐字稿 → 提示卡」
 import { expect, test } from "@playwright/test";
-import { admin, createJobWithBank, signUp } from "./helpers";
+import { admin, createJobWithBank, endLive, signUp } from "./helpers";
 import { installFakeMedia } from "./audio";
 import { TECH } from "../fixtures/personas";
 
 test("對方用分頁聲音、自己用麥克風：兩條聲音分開辨識，只有對方的問題產生提示", async ({ page }) => {
-  page.on("dialog", (d) => void d.accept());
   await installFakeMedia(page, { other: "room", self: "speech", tab: "speech" });
   await signUp(page);
   const jobId = await createJobWithBank(page, { ...TECH, key: "tech" });
@@ -15,8 +14,8 @@ test("對方用分頁聲音、自己用麥克風：兩條聲音分開辨識，�
   await page.getByTestId("grant-mic").click();
   await page.getByLabel("對方聲音來源").selectOption("tab");
   await page.getByLabel("你的麥克風").selectOption("device:fake-self");
-  await expect(page.getByTestId("channel-other-state")).toHaveText("通過：收得到聲音", { timeout: 15_000 });
-  await expect(page.getByTestId("channel-self-state")).toHaveText("通過：收得到聲音", { timeout: 15_000 });
+  await expect(page.getByTestId("channel-other-state")).toHaveText("聽得到", { timeout: 15_000 });
+  await expect(page.getByTestId("channel-self-state")).toHaveText("聽得到", { timeout: 15_000 });
   const resp = page.waitForResponse((r) => r.url().endsWith("/api/sessions") && r.request().method() === "POST");
   await page.getByTestId("start-live").click();
   const sessionId = (await (await resp).json()).sessionId as string;
@@ -35,6 +34,6 @@ test("對方用分頁聲音、自己用麥克風：兩條聲音分開辨識，�
   expect(s!.recording_path).toBeNull();
   const { data: files } = await admin().storage.from("recordings").list(s!.user_id);
   expect(files ?? []).toHaveLength(0);
-  await page.getByTestId("end-live").click();
+  await endLive(page);
   await expect(page).toHaveURL(/\/app\/sessions\//, { timeout: 20_000 });
 });

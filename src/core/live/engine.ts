@@ -6,7 +6,7 @@ import { AIUnavailableError, tracked, type AIProvider, type JobContext, type Res
 import type { CardFull, CodeHint, CodeLanguage } from "../ai/schemas";
 import { corpusFor, guardCard, guardFirstLine, guardPartialCard } from "../safety";
 import type { Corpus } from "../guard";
-import { splitSentences } from "../text";
+import { cueFromAnswer } from "../cue";
 import { BankIndex, HINT_THRESHOLD, MATCH_THRESHOLD, type BankQuestion } from "./bank";
 import type { LlmUsage } from "../pricing";
 
@@ -211,10 +211,8 @@ export class LiveEngine {
 
     if (match && sim >= threshold && match.question.draft.trim()) {
       const q = match.question;
-      const sents = splitSentences(q.draft);
       const card = this.newCard(question, trigger, q.status === "finalized" ? "finalized" : "draft", {
-        firstLine: sents[0] ?? q.draft,
-        points: q.keyPoints.length ? q.keyPoints : sents.slice(1, 5),
+        ...cueFromAnswer(q.draft, q.keyPoints),
         full: q.draft,
         experience: "",
         confidence: q.confidence,

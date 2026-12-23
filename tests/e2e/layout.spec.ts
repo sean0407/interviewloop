@@ -1,7 +1,7 @@
 // 第二版 AC15：所有頁面在 320 與 375 寬度塞入長資料都不壞版
 import { expect, test } from "@playwright/test";
 import { installFakeMedia } from "./audio";
-import { admin, adminEmail, createJobWithBank, endLive, fault, inject, signUp, startLive, testLogin } from "./helpers";
+import { admin, adminEmail, confirm, createJobWithBank, endLive, fault, inject, openView, signUp, startLive, testLogin } from "./helpers";
 import { checkLayout } from "./layout";
 import { TECH } from "../fixtures/personas";
 
@@ -19,8 +19,9 @@ async function sampleQuestions(jobId: string): Promise<string[]> {
 }
 
 test("公開頁面", async ({ page }) => {
-  for (const [label, url] of [["home", "/"], ["login", "/login"], ["pricing", "/pricing"], ["download", "/download"], ["terms", "/terms"], ["privacy", "/privacy"], ["phone-pair", "/m"], ["desktop-login", "/desktop-login"]]) {
+  for (const [label, url] of [["home", "/"], ["login", "/login"], ["pricing", "/pricing"], ["download", "/download"], ["terms", "/terms"], ["privacy", "/privacy"], ["phone-pair", "/m"], ["guide", "/guide"], ["guide-ai", "/guide/ai-in-interviews"], ["guide-backend", "/guide/backend-engineer-questions"], ["guide-english", "/guide/english-interview"], ["guide-mock", "/guide/mock-interview"], ["guide-recording", "/guide/recording-and-privacy"], ["pricing-reason", "/pricing?reason=quota_live"], ["not-found", "/no-such-page"]]) {
     await page.goto(url);
+    await page.locator("details").evaluateAll((ds) => ds.forEach((d) => ((d as HTMLDetailsElement).open = true)));
     await checkLayout(page, label);
   }
 });
@@ -45,7 +46,10 @@ test("登入後的頁面塞入長資料", async ({ page }) => {
   const qs = await sampleQuestions(jobId);
   await must(db.from("questions").update({ text: LONG_ZH, draft: `${LONG_ZH}\n${LONG_WORD}`, key_points: [LONG_ZH, LONG_WORD], missing_facts: [LONG_ZH], status: "finalized" }).in("id", qs));
 
+  // 第二個職缺才會進到下方的清單
+  await must(db.from("jobs").insert({ user_id: job!.user_id, company: LONG_COMPANY, title: LONG_TITLE, category: "tech", language: "zh", jd_text: LONG_ZH, resume_id: job!.resume_id }));
   await page.goto("/app");
+  await expect(page.getByTestId("job-list")).toBeVisible();
   await checkLayout(page, "jobs");
   await page.goto("/app/jobs/new");
   await checkLayout(page, "job-new");
@@ -54,11 +58,9 @@ test("登入後的頁面塞入長資料", async ({ page }) => {
   await page.goto(`/app/jobs/${jobId}`);
   await page.locator("details").evaluateAll((ds) => ds.forEach((d) => ((d as HTMLDetailsElement).open = true)));
   await checkLayout(page, "job");
-  const edit = page.getByRole("button", { name: /編輯/ }).first();
-  if (await edit.isVisible()) {
-    await edit.click();
-    await checkLayout(page, "job-edit");
-  }
+  await page.goto(`/app/jobs/${jobId}?q=${qs[0]}`);
+  await expect(page.getByTestId("answer")).toBeVisible();
+  await checkLayout(page, "job-answer");
   await page.goto("/app/settings");
   await checkLayout(page, "settings");
 
@@ -75,8 +77,7 @@ test("登入後的頁面塞入長資料", async ({ page }) => {
   await page.getByTestId("mock-send").click();
   await expect(page.getByTestId("mock-chat").locator('[data-speaker="other"]')).toHaveCount(2);
   await checkLayout(page, "mock-running");
-  page.once("dialog", (d) => void d.accept().catch(() => undefined));
-  await page.getByRole("button", { name: /結束/ }).first().click();
+  await confirm(page, "end-mock");
   await expect(page).toHaveURL(/\/app\/sessions\//, { timeout: 20_000 });
   await expect(page.getByTestId("report-ready")).toBeVisible({ timeout: 60_000 });
   const sid = page.url().split("/app/sessions/")[1].split("?")[0];
@@ -90,7 +91,7 @@ test("登入後的頁面塞入長資料", async ({ page }) => {
   await checkLayout(page, "history");
 });
 
-test("即時協助、程式題與手機第二螢幕", async ({ page, browser }) => {
+test("正式面試、程式題與手機畫面", async ({ page, browser }) => {
   test.setTimeout(240_000);
   await installFakeMedia(page, { other: "room", self: "room" });
   await signUp(page);
@@ -110,9 +111,9 @@ test("即時協助、程式題與手機第二螢幕", async ({ page, browser }) 
   }
   await checkLayout(page, "live-standby");
 
-  await page.getByRole("tab", { name: /定稿答案/ }).click();
+  await openView(page, "看定稿答案");
   await checkLayout(page, "live-finalized");
-  await page.getByRole("tab", { name: "手機第二螢幕" }).click();
+  await openView(page, "接上手機");
   await page.getByTestId("create-pair").click();
   const code = (await page.getByTestId("pair-code").textContent())!.trim();
   await checkLayout(page, "live-phone-tab");
@@ -120,18 +121,22 @@ test("即時協助、程式題與手機第二螢幕", async ({ page, browser }) 
   await phone.goto(`/m?c=${code}`);
   await expect(phone.getByTestId("phone-standby")).toBeVisible();
 
+  await page.getByRole("button", { name: "回到提示" }).click();
   for (let i = 0; i < 6; i++) await inject(page, "other", `第 ${i + 1} 題：${LONG_ZH.slice(0, 80)}你會怎麼處理？`);
   await expect(page.getByTestId("card-history").locator("li")).toHaveCount(6);
   await expect(page.getByTestId("prompt-card").first()).toHaveAttribute("data-status", "complete");
-  await page.getByRole("button", { name: "展開完整示範回答" }).click();
   await checkLayout(page, "live-card");
-  await page.getByTestId("open-settings").click();
-  await checkLayout(page, "live-settings");
-  await page.getByTestId("open-settings").click();
+  await page.getByRole("button", { name: "看完整答案" }).click();
+  await checkLayout(page, "live-card-full");
+  await page.getByTestId("open-more").click();
+  await checkLayout(page, "live-more");
+  await page.keyboard.press("Escape");
+  await openView(page, "看逐字稿");
+  await checkLayout(page, "live-transcript");
   await expect(phone.getByTestId("prompt-card")).toHaveAttribute("data-status", "complete");
   await checkLayout(phone, "phone-card");
 
-  await page.getByRole("tab", { name: "程式題" }).click();
+  await openView(page, "程式題");
   await checkLayout(page, "live-code-input");
   await fault(page, "ai");
   await fault(page, "stt");
@@ -140,9 +145,9 @@ test("即時協助、程式題與手機第二螢幕", async ({ page, browser }) 
   await fault(page, "ai", false);
   await fault(page, "stt", false);
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.getByRole("tab", { name: "提示", exact: true }).click();
+  await page.getByRole("button", { name: "回到提示" }).click();
   expect(await page.getByTestId("live-shell").boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 720 });
-  await expect(page.getByTestId("typed-question")).toBeInViewport();
+  await expect(page.getByTestId("typed-question")).toBeInViewport(); // 聽不到時自動打開輸入框
   if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: `${process.env.LAYOUT_SHOTS}/live-desktop.png` });
   await endLive(page);
   await checkLayout(phone, "phone-ended");

@@ -1,6 +1,6 @@
 // 交叉審查後補的計費測試：場次從網頁結束後即時連線不能繼續用；同時只能一場；計費以實際連線時間，不是 15 秒取樣。
 import { expect, test } from "@playwright/test";
-import { admin, createJobWithBank, signUp } from "./helpers";
+import { admin, confirm, createJobWithBank, signUp } from "./helpers";
 import { accessToken, hostSocket } from "./ws";
 import { TECH } from "../fixtures/personas";
 
@@ -89,8 +89,7 @@ test("計費：網頁結束場次後即時連線不能再用、最後一段時�
   // 5. 刪除場次不會讓用量歸零：帳本仍有紀錄
   const before = (await db.from("session_ledger").select("session_id").eq("user_id", userId)).data!.length;
   await page.goto(`/app/sessions/${s1}`);
-  page.once("dialog", (d) => void d.accept());
-  await page.getByTestId("delete-session").click();
+  await confirm(page, "delete-session");
   await expect(page).toHaveURL(new RegExp(`/app/jobs/${jobId}$`));
   expect((await db.from("sessions").select("id").eq("id", s1)).data).toHaveLength(0);
   const { data: led } = await db.from("session_ledger").select("billable_seconds,deleted_at").eq("session_id", s1).single();

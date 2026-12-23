@@ -15,7 +15,9 @@ export async function auditLayout(page: Page): Promise<string[]> {
     const out: string[] = [];
     const vw = document.documentElement.clientWidth;
     const vh = window.innerHeight;
-    const all = Array.from(document.body.querySelectorAll<HTMLElement>("*")).filter((e) => !e.closest("nextjs-portal,script,style,svg"));
+    // 面板開著時只檢查面板：底下的畫面本來就被蓋住
+    const root = Array.from(document.querySelectorAll<HTMLElement>("dialog[open]")).at(-1) ?? document.body;
+    const all = [root, ...Array.from(root.querySelectorAll<HTMLElement>("*"))].filter((e) => !e.closest("nextjs-portal,script,style,svg,.skip")); // .skip：按 Tab 才出現的「跳到主要內容」，另有測試
     const visible = (e: HTMLElement) => {
       const r = e.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
@@ -114,14 +116,14 @@ export async function checkLayout(page: Page, label: string) {
       }
       // 滿版畫面自己捲動，另拍捲到底的樣子
       const moved = await page.evaluate(() => {
-        const s = document.querySelector('[data-testid="live-shell"] > div');
+        const s = document.querySelector('dialog[open], [data-testid="live-main"], [data-testid="live-shell"] > div');
         if (!s) return false;
         s.scrollTop = s.scrollHeight;
         return s.scrollTop > 0;
       });
       if (moved) {
         await shot("-bottom");
-        await page.evaluate(() => document.querySelector('[data-testid="live-shell"] > div')!.scrollTo(0, 0));
+        await page.evaluate(() => document.querySelector('dialog[open], [data-testid="live-main"], [data-testid="live-shell"] > div')!.scrollTo(0, 0));
       }
     }
     expect.soft(problems, `${label} @${size.width}`).toEqual([]);

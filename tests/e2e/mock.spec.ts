@@ -1,6 +1,6 @@
 // 完成條件 8：模擬面試
 import { expect, test, type Page } from "@playwright/test";
-import { admin, createJobWithBank, signUp, startLive } from "./helpers";
+import { admin, confirm, createJobWithBank, endLive, signUp, startLive } from "./helpers";
 import { installFakeMedia } from "./audio";
 import { TECH } from "../fixtures/personas";
 
@@ -25,6 +25,9 @@ async function answerUntilEnd(page: Page, sid: () => string | null) {
     await expect(last).toBeVisible();
     const q = (await last.textContent()) ?? "";
     const a = /有什麼想問|any questions/i.test(q) ? "沒有其他問題，謝謝您今天的時間。" : LONG[i % LONG.length];
+    // 面試官最新的一句不能被貼底的輸入框蓋住
+    const [b1, b2] = [await last.boundingBox(), await page.getByTestId("mock-answer").boundingBox()];
+    if (b1 && b2) expect(b1.y + b1.height).toBeLessThanOrEqual(b2.y);
     const count = await page.getByTestId("mock-chat").locator('[data-speaker="other"]').count();
     await page.getByTestId("mock-answer").fill(a);
     await page.getByTestId("mock-send").click();
@@ -40,7 +43,6 @@ async function answerUntilEnd(page: Page, sid: () => string | null) {
 }
 
 test("文字模擬面試（至少追問一次）→ 報告（五面向、逐題引用逐字稿、三個下一步）→ 重練這題 → 歷史頁分開標示", async ({ page }) => {
-  page.on("dialog", (d) => void d.accept());
   await installFakeMedia(page, { other: "room", self: "room" });
   await signUp(page);
   const jobId = await createJobWithBank(page, { ...TECH, key: "tech" });
@@ -68,7 +70,7 @@ test("文字模擬面試（至少追問一次）→ 報告（五面向、逐題�
   const quotes = await page.getByTestId("quote").allTextContents();
   expect(quotes.length).toBeGreaterThan(0);
   for (const q of quotes) {
-    const inner = q.replace(/^你說：「/, "").replace(/」$/, "");
+    const inner = q.replace(/^「/, "").replace(/」$/, "");
     expect(said.some((a) => a.includes(inner))).toBe(true); // 引文逐字出自逐字稿
   }
   await expect(page.getByTestId("next-step")).toHaveCount(3);
@@ -77,6 +79,9 @@ test("文字模擬面試（至少追問一次）→ 報告（五面向、逐題�
   // 重練這題 → 短場次
   const retryHref = await page.getByTestId("retrain").first().getAttribute("href");
   const retryQ = decodeURIComponent(retryHref!.split("retry=")[1]);
+  expect(retryQ).not.toMatch(/我們開始吧|下一題/); // 只重練題目本身，不帶面試官的問候
+  const links = await page.getByTestId("next-steps").getByRole("link").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  expect(new Set(links).size).toBe(links.length); // 同一題只放一個練習按鈕
   await page.getByTestId("retrain").first().click();
   await expect(page.locator('[data-testid="mock-setup"][data-ready="1"]')).toBeVisible();
   await expect(page.getByTestId("retry-question")).toHaveText(retryQ);
@@ -91,8 +96,7 @@ test("文字模擬面試（至少追問一次）→ 報告（五面向、逐題�
 
   // 一場正式面試，讓歷史頁同時有兩種
   await startLive(page, jobId);
-  await page.getByTestId("end-live").click();
-  await expect(page).toHaveURL(/\/app\/sessions\//, { timeout: 20_000 });
+  await endLive(page);
 
   await page.goto("/app/history");
   const rows = page.getByTestId("history-row");
@@ -109,7 +113,6 @@ test("文字模擬面試（至少追問一次）→ 報告（五面向、逐題�
 });
 
 test("語音模擬：假語音合成出題、假語音辨識回答，同時開啟協助視窗", async ({ page }) => {
-  page.on("dialog", (d) => void d.accept());
   await installFakeMedia(page, { other: "room", self: "speech" });
   await signUp(page);
   const jobId = await createJobWithBank(page, { ...TECH, key: "tech" });
@@ -126,7 +129,7 @@ test("語音模擬：假語音合成出題、假語音辨識回答，同時開�
   await expect(page.getByTestId("assist-panel").getByTestId("prompt-card")).toBeVisible();
   await expect(page.getByTestId("assist-panel").getByTestId("prompt-card")).toHaveAttribute("data-status", "complete");
 
-  // 按「開始回答」→ 麥克風的聲音經假語音辨識變成文字 →「回答完畢」送出
+  // 按「開始回答」→ 麥克風的聲音經假語音辨識變成文字 →「說完了」送出
   const before = await page.getByTestId("mock-chat").locator('[data-speaker="other"]').count();
   await page.getByTestId("talk-toggle").click();
   await expect(page.getByTestId("mock-answer")).toHaveValue(/假語音辨識/, { timeout: 20_000 });
@@ -140,7 +143,7 @@ test("語音模擬：假語音合成出題、假語音辨識回答，同時開�
   const { data: s } = await admin().from("sessions").select("usage").eq("id", sessionId).single();
   expect(s!.usage.tts.length).toBeGreaterThan(0);
 
-  await page.getByTestId("end-mock").click();
+  await confirm(page, "end-mock");
   await expect(page).toHaveURL(/\/app\/sessions\//, { timeout: 20_000 });
   await expect(page.getByTestId("report-ready")).toBeVisible({ timeout: 60_000 });
 });

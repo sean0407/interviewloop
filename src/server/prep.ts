@@ -1,4 +1,5 @@
 // 準備流程：履歷檔案轉文字、解析履歷與 JD、契合度摘要、產生題庫（經過防編造檢查後才寫入）。
+import { UserError } from "@/core/say-error";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAI, tracked } from "../core/ai";
 import type { ResumeParsed } from "../core/ai/schemas";
@@ -24,7 +25,7 @@ export async function extractResumeText(buf: Buffer, filename: string, mime: str
     return r.value.trim();
   }
   if (lower.endsWith(".txt") || lower.endsWith(".md") || mime.startsWith("text/")) return buf.toString("utf8").trim();
-  throw new Error("不支援的檔案格式，請上傳 PDF、DOCX 或純文字檔");
+  throw new UserError("不支援這種檔案，請上傳 PDF、DOCX 或純文字檔。");
 }
 
 /**

@@ -17,13 +17,11 @@ test("邀請碼註冊拿到試用方案：即時協助 30 分鐘、模擬面試 
   await expect(page.getByTestId("current-plan")).toHaveAttribute("data-plan", "trial");
   await expect(page.getByTestId("live-left")).toHaveText("30");
   await expect(page.getByTestId("mock-left")).toHaveText("60");
-  // 方案頁顯示 9.1 的四個正式方案與價格（從資料表讀）
-  for (const [id, price] of [["free", "NT$0"], ["sprint14", "NT$299"], ["monthly", "NT$490"], ["addon", "NT$99"]] as const) {
-    await expect(page.locator(`[data-testid="plan-card"][data-plan="${id}"]`)).toContainText(price);
-  }
+  // 目前不收費：不能出現價格或付費按鈕
+  await expect(page.getByTestId("pricing-page")).not.toContainText(/NT\$|付費/);
 });
 
-test("額度用完：伺服器拒絕開新場次並導向方案頁；「我要付費」寫入候補名單；只改前端繞不過去", async ({ page }) => {
+test("額度用完：伺服器拒絕開新場次並導向說明頁；只改前端繞不過去", async ({ page }) => {
   await installFakeMedia(page, { other: "room", self: "room" });
   const { userId } = await signUp(page);
   const jobId = await createJobWithBank(page, { ...TECH, key: "tech" });
@@ -37,18 +35,10 @@ test("額度用完：伺服器拒絕開新場次並導向方案頁；「我要�
   await page.getByTestId("grant-mic").click();
   await page.getByLabel("對方聲音來源").selectOption("device:fake-other");
   await page.getByLabel("你的麥克風").selectOption("device:fake-self");
-  await expect(page.getByTestId("channel-self-state")).toHaveText("通過：收得到聲音", { timeout: 15_000 });
+  await expect(page.getByTestId("channel-self-state")).toHaveText("聽得到", { timeout: 15_000 });
   await page.getByTestId("start-live").click();
   await expect(page).toHaveURL(/\/pricing\?reason=quota_live/);
-  await expect(page.getByTestId("pricing-reason")).toContainText("即時協助的額度已用完");
-
-  // 「我要付費」→ 候補名單
-  await page.locator('[data-testid="plan-card"][data-plan="sprint14"]').getByTestId("waitlist-btn").click();
-  await expect(page.locator('[data-testid="plan-card"][data-plan="sprint14"]').getByTestId("waitlist-done")).toBeVisible();
-  const { data: wl } = await admin().from("waitlist").select("plan_id,note").eq("user_id", userId);
-  expect(wl).toEqual([{ plan_id: "sprint14", note: "quota_live" }]);
-  // 重複按不會重複登記；不可買的方案（免費）沒有按鈕
-  await expect(page.locator('[data-testid="plan-card"][data-plan="free"]').getByTestId("waitlist-btn")).toHaveCount(0);
+  await expect(page.getByTestId("pricing-reason")).toContainText("面試提示的時間已用完");
 
   // 模擬面試同樣被拒絕
   await page.goto(`/app/jobs/${jobId}/mock`);
@@ -119,7 +109,7 @@ test("方案到期自動降回免費方案", async ({ page }) => {
     .update({ plan_id: "sprint14", plan_expires_at: new Date(Date.now() - 60_000).toISOString(), live_seconds_used: 600, live_bonus_minutes: 20 })
     .eq("id", userId);
   await page.goto("/app");
-  await expect(page.getByRole("banner").locator(".tag")).toHaveText("免費");
+  await expect(page.getByTestId("quota-card")).toContainText("免費方案");
   const { data: p } = await admin().from("profiles").select("plan_id,plan_expires_at,live_seconds_used,live_bonus_minutes").eq("id", userId).single();
   expect(p).toEqual({ plan_id: "free", plan_expires_at: null, live_seconds_used: 0, live_bonus_minutes: 0 });
   await page.goto("/pricing");

@@ -74,7 +74,8 @@ test("即時場次頻道：A 連不上 B 的場次；偽造或他人的手機權
   expect(bs!.status).toBe("active");
   expect((await admin().from("transcript_segments").select("id").eq("session_id", bSession)).data!.length).toBe(before);
   expect((await admin().from("prompt_cards").select("id").eq("session_id", bSession)).data).toHaveLength(0);
-  await expect(page.getByTestId("auto-toggle")).toHaveAttribute("aria-pressed", "false");
+  // 手機端送的「改成手動」沒有生效，仍是「聽到就提示」
+  await expect(page.getByTestId("pick-auto")).toHaveAttribute("aria-checked", "true");
 
   // 手機端只收到提示卡與狀態：連線時的快照與之後的推送都不含逐字稿、即時字幕、定稿擬答全文、程式題目
   const vs = await viewerSocket(bClaim.viewerToken);
